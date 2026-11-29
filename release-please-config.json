@@ -22,6 +22,7 @@
   "packages": {
     ".": {
       "release-type": "simple",
+      "bump-minor-pre-major": true,
       "package-name": "DomainForge",
       "component": "domainforge",
       "version-file": "version.txt",
