@@ -24,7 +24,7 @@ Years outside 0 to 9999 are written with a sign (`+10000`, `-0001`). Duration se
 
 chrono kept a leap second (`23:59:60`) and wrote `:60` back out. `time` cannot represent one.
 
-- Comparison-only parsing (policy `before`/`after`, validators, `--created-at`) accepts `:60` and treats it as the next second.
+- Comparison-only parsing (policy `before`/`after`, validators, `--created-at`) accepts `:60` and orders it after every fraction of second 59 and before the next second (as chrono did). Residual: leap values with different fractions compare equal to each other, and tie with exactly `:59.999999999`; `time` cannot hold more.
 - Anything that stores a value (serde, typed timestamps) rejects `:60` with `leap seconds (:60) are not representable`, so it can never emit bytes different from the input.
 
 Timestamps DomainForge generates itself never contain a leap second.
