@@ -105,13 +105,22 @@ fn every_recorded_parse_matches_chrono() {
     assert!(leap > 0, "corpus must contain leap-second inputs");
 }
 
-/// DOCUMENTED DIVERGENCE: chrono kept `23:59:60` as a leap second and wrote
-/// `:60` back out. `time` cannot hold it. Comparison parsing folds it into the
-/// next second; anything stored rejects it instead of emitting different bytes.
+/// DOCUMENTED DIVERGENCE: chrono kept `23:59:60` and wrote `:60` back out.
+/// `time` cannot hold it. Comparison parsing keeps chrono's ordering (after
+/// every fraction of second 59, before the next second); anything stored
+/// rejects it instead of emitting different bytes.
 #[test]
-fn leap_second_is_folded_for_comparison_and_rejected_for_storage() {
-    let leap = timefmt::parse_rfc3339("2016-12-31T23:59:60Z").unwrap();
-    assert_eq!(timefmt::to_rfc3339_z(leap), "2017-01-01T00:00:00Z");
+fn leap_second_orders_like_chrono_and_is_rejected_for_storage() {
+    let p = |s: &str| timefmt::parse_rfc3339(s).unwrap();
+    let leap = p("2016-12-31T23:59:60Z");
+    assert!(leap > p("2016-12-31T23:59:59Z"));
+    assert!(leap > p("2016-12-31T23:59:59.999Z"));
+    assert!(
+        leap < p("2017-01-01T00:00:00Z"),
+        "leap must sort before the next second"
+    );
+    // residual: leap values with different fractions tie with each other
+    assert_eq!(p("2016-12-31T23:59:60.1Z"), p("2016-12-31T23:59:60.9Z"));
     assert_eq!(
         timefmt::parse_rfc3339_exact("2016-12-31T23:59:60Z"),
         Err(ParseError::LeapSecond)
@@ -120,26 +129,38 @@ fn leap_second_is_folded_for_comparison_and_rejected_for_storage() {
         timefmt::parse_relaxed("2016-12-31T23:59:60Z"),
         Err(ParseError::LeapSecond)
     );
-    // typed values and fact envelopes reject it with a clear message
     let err = serde_json::from_value::<domainforge_core::application::contract::TypedValue>(
         serde_json::json!({"kind": "timestamp", "data": "2016-12-31T23:59:60Z"}),
     )
     .unwrap_err();
     assert!(err.to_string().contains("leap seconds"), "{err}");
-    // a leap second compares as the next second in policy temporal operators
+    // policy temporal operators follow the same ordering
     use domainforge_core::policy::{BinaryOp, Expression, Policy};
-    let p = Policy::new(
-        "t",
-        Expression::binary(
-            BinaryOp::After,
-            Expression::literal("2016-12-31T23:59:60Z"),
-            Expression::literal("2016-12-31T23:59:59Z"),
-        ),
-    );
-    let r = p
+    let eval = |op: BinaryOp, l: &str, r: &str| {
+        Policy::new(
+            "t",
+            Expression::binary(op, Expression::literal(l), Expression::literal(r)),
+        )
         .evaluate_with_mode(&domainforge_core::Graph::new(), false)
-        .unwrap();
-    assert_eq!(r.is_satisfied_tristate, Some(true));
+        .unwrap()
+        .is_satisfied_tristate
+    };
+    assert_eq!(
+        eval(
+            BinaryOp::After,
+            "2016-12-31T23:59:60Z",
+            "2016-12-31T23:59:59Z"
+        ),
+        Some(true)
+    );
+    assert_eq!(
+        eval(
+            BinaryOp::Before,
+            "2016-12-31T23:59:60Z",
+            "2017-01-01T00:00:00Z"
+        ),
+        Some(true)
+    );
 }
 
 #[test]
