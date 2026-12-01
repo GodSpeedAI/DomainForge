@@ -1,5 +1,10 @@
 # Next Steps
 
+## curve25519-dalek advisory (2026-11-30)
+
+1. [ ] Verify hosted security audit and binding checks on the advisory PR, then merge if green.
+2. [ ] Refresh the release PR from main and verify its release gates before publishing.
+
 ## chrono to time migration (2026-11-28)
 
 1. [ ] Merge the PR; Release Please then proposes the breaking minor (the `feat!:` commit).
