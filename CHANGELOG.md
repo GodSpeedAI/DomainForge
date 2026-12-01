@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.23.0](https://github.com/GodSpeedAI/DomainForge/compare/v0.22.2...v0.23.0) (2026-12-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* **core:** public timestamp types changed from chrono::DateTime<Utc> to time::OffsetDateTime and durations from chrono::Duration to time::Duration (authority types, FactResolver, FactRequirement, AuthorityPolicy::check_fact_requirements, TypedValue::Timestamp, Metric). Stored values that contain a leap second (:60) are now rejected.
+
+### Features
+
+* **core:** replace chrono with time, keeping every serialized byte ([#188](https://github.com/GodSpeedAI/DomainForge/issues/188)) ([00c8740](https://github.com/GodSpeedAI/DomainForge/commit/00c8740c631644b7d6015548a3bf1ef480a6fdc6))
+
+
+### Bug Fixes
+
+* **core:** order a :60 leap second after second 59, as chrono did ([#190](https://github.com/GodSpeedAI/DomainForge/issues/190)) ([0a868b2](https://github.com/GodSpeedAI/DomainForge/commit/0a868b23d636b9f432e36938488a7891e4c84343))
+* **deps:** bump rustix to 1.1.6 and ignore unfixable quick-xml advisories ([#182](https://github.com/GodSpeedAI/DomainForge/issues/182)) ([a303954](https://github.com/GodSpeedAI/DomainForge/commit/a303954e439c3431198c0f4b3e33c02b8d85e8c5))
+* **deps:** update ed25519 signing dependencies ([#192](https://github.com/GodSpeedAI/DomainForge/issues/192)) ([750ce02](https://github.com/GodSpeedAI/DomainForge/commit/750ce0255419a1a978a150094b2e441286aedc0d))
+
 ## [0.22.2](https://github.com/GodSpeedAI/DomainForge/compare/v0.22.1...v0.22.2) (2026-11-15)
 
 

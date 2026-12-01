@@ -26,13 +26,13 @@ use sha2::{Digest, Sha256};
 /// so they must be regenerated with every version bump — see the release
 /// notes. The stamp itself is asserted separately below.
 pub const CONTRACT_GOLDEN_SHA256: &str =
-    "sha256:1ccdeeb04279e6df42d0280cfc288ed91b839d4487e354f67fbd9c4c2a9e2158";
+    "sha256:6875648973c33641b01ea9869aa14a1981d31cec29ce7c160d48712a8e9ad89c";
 
 /// Fixed golden hash of `serde_json::to_string(&envelope_doc)` for the
 /// flagship `query-read` closure at the current release version (same
 /// regeneration rule as above).
 pub const ENVELOPE_GOLDEN_SHA256: &str =
-    "sha256:2be6196eca82ed3147b23de0012174508dee3a6baa74b5ef66990ed298d10fc0";
+    "sha256:2e3dd27713f4c8245b846de6b17621506de2c39f6a03933bccd93e44d51b023d";
 
 pub fn flagship_sources_json() -> String {
     serde_json::json!({
