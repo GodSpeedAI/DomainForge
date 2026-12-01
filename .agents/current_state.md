@@ -1,3 +1,9 @@
+# Current State: curve25519-dalek advisory (2026-11-30)
+
+- [x] Updated ed25519-dalek to 3.0.0 and the lockfile to curve25519-dalek 5.1.0 for RUSTSEC-2026-0620. The existing signing feature and PEM API remain in use.
+- [x] The fixed semantic-pack signature vector passed with both ed25519-dalek 2.2.0 and 3.0.0; all four signing tests passed with the upgrade.
+- [ ] Hosted audit, binding tests, and release verification remain pending; this change is not a published release.
+
 # Current State: chrono to time migration (2026-11-28, branch fix/chrono-to-time)
 
 - [x] Removed `chrono` (RUSTSEC-2026-0543, unmaintained) in favour of `time` 0.3 (already in the SEA lockfile). Breaking: every public `chrono::DateTime<Utc>` is now `time::OffsetDateTime` and `chrono::Duration` is `time::Duration` (authority types, fact resolver, policy, `TypedValue::Timestamp`, `Metric`). Ships as a breaking minor via a `feat!:` commit (Release Please owns the version).

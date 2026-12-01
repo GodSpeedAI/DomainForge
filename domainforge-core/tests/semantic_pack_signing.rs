@@ -82,6 +82,11 @@ fn signature_verifies_content_hash() {
     let (private_key, public_key) = test_keypair_pem();
 
     let sign_output = sign_pack(&pack, &private_key).expect("signing failed");
+    // Independently generated with OpenSSL Ed25519 for this fixed key and payload.
+    assert_eq!(
+        sign_output.signature,
+        "ruZRELoc4bwphLHQaajzPHFJoDn38HoIlIfVKDkHGKa7IbiKSs4WoRQBDDBB+rnLwx5MbUU4Vj3Wd0mkacp5CQ=="
+    );
 
     let mut signed_pack = pack;
     signed_pack.trust.signature_state = SignatureState::Signed;
