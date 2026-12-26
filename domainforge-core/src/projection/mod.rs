@@ -18,6 +18,7 @@ pub mod engine;
 pub mod flows;
 pub mod gauge;
 pub mod ids;
+pub mod institution;
 pub mod lean;
 pub mod openshell;
 pub mod otel;

@@ -22,6 +22,7 @@ check that substitutes for them:
 | Cedar | Strict JSON schema parse + H6 scoped-permit structural check | Schema parses as strict JSON (no comment header); each permit scoped to principal/resource type. `cedar validate-schema` deferred (needs the Cedar CLI). |
 | Devbox | JSONC structural check (JSONC allows `//` comments) | Devbox parses hujson/JSONC — the `//` header is correct here. |
 | Gauge | Structural check (H1, M2: angle-bracket sanitization) | `gauge validate` deferred (needs the Gauge CLI). |
+| Institution | Structural check (integration tests: determinism, recomputable references, gaps) | It says who does what and what is unsettled. It binds nobody to a role and proves nothing about a real organization. |
 | Alloy | Structural check (M3: scope scales with flow count) | Alloy CLI parse deferred (needs the Alloy CLI). |
 | Rego | OPA 1.21.1: `opa check --strict`, `opa fmt --fail`, `opa test`, `opa build --bundle`, plus differential tests against real OPA | Runs in `scripts/verify/projection-targets/rego.sh`; OPA must be on PATH (no skip). The differential tests compare the full decision document with DomainForge's own evaluator on generated inputs. |
 | OpenShell | openshell-prover 0.1.3: `check --boundary` reports `within_boundary` | Runs in `scripts/verify/projection-targets/openshell.sh`; openshell-prover must be on PATH (no skip). Checks policy containment only; no live sandbox is started. |
@@ -34,6 +35,7 @@ check that substitutes for them:
 | Dagger | `dagger` | `scripts/verify/projection-targets/dagger.sh` | Implemented |
 | Cedar | `cedar` | `scripts/verify/projection-targets/cedar.sh` | Implemented (permissive baseline — see below) |
 | Gauge | `gauge` | `scripts/verify/projection-targets/gauge.sh` | Implemented |
+| Institution | `institution` | `domainforge-core/tests/institution_projection_tests.rs` | Implemented |
 | Alloy | `alloy` | `scripts/verify/projection-targets/alloy.sh` | Implemented |
 | TLA+ | `tla` | `scripts/verify/projection-targets/tla.sh` | Implemented (SANY+TLC verified) |
 | Roundtrip cell | — | `scripts/verify/projection-targets/roundtrip-cell.sh` | Implemented (structural primitives only) — unrelated to the `cell` format below; this is the CALM round-trip gate for `fixtures/projection_cell/` |

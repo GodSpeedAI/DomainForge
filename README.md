@@ -229,6 +229,7 @@ DomainForge treats those representations as projections from the same semantic s
 | Query the domain as a graph          | `rdf`, `kg`                                         | RDF/OWL, Turtle, JSON-LD, and graph forms                                 |
 | Build AI-facing artifacts            | `baml`, `dspy`, `zenml`, `ai-*`                     | Typed AI and dataset-oriented projections                                 |
 | Derive behavioral scenarios          | `gauge`                                             | Given/When/Then scenarios                                                 |
+| Realize an organization              | `institution`                                       | Roles, steps, separations and open gaps, plus the event map that observes them |
 | Define a bounded agent environment   | `cell`, `devbox`, `dagger`                          | Environment, dependency, authority, network, evidence, and lock artifacts |
 
 Projection maturity differs by target. See [projection target status](docs/projection-target-implementation-status.md) and [PROOFS.md](PROOFS.md) before treating a target as a production guarantee. Explore the compiler pipeline and three-valued logic interactively in the [Interactive Explainers](docs/explainers/index.md).
