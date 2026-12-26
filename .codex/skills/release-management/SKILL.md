@@ -72,6 +72,11 @@ version, proposed version, bump reason, and changelog delta. Do not commit.
 2. Run the dry-run and summarize proposed component releases.
 3. Confirm release PRs exist. If missing, inspect `release-please.yml` runs.
    Checks on a release PR start when it is closed and reopened by a person.
+   Every version changes the pinned contract and envelope digests, so the PR
+   fails until they are refreshed in `application_cross_binding_golden_tests.rs`,
+   `wasm_tests.rs`, `test_application_cross_binding.py` and
+   `cross-binding-parity.test.ts`. First compare both versions' documents:
+   only `producer.version` and `self_hash` may differ.
 4. If the user explicitly authorizes merging, merge the release PR. Otherwise
    tell the user which release PR to merge.
 5. After merge, verify the component tag exists and the expected publish
@@ -87,6 +92,10 @@ Check in order:
 3. The step "Publish the new tag" in `release-please.yml` ran. By hand: `gh workflow run deploy.yml --ref vX.Y.Z`.
 4. `deploy.yml` has not been disabled and Actions permissions are healthy.
 5. The dispatchable publish workflow file exists and is not disabled.
+6. crates.io alone failed: check Trusted Publishing in the crate's settings
+   (`deploy.yml` and `release-crates.yml`), then run
+   `gh workflow run release-crates.yml --ref main` while `main` still holds
+   that version.
 
 ### Add a package to release-please
 
