@@ -1,0 +1,128 @@
+@namespace "conformance-organization"
+@version "1.0.0"
+@owner "domainforge-fixtures"
+
+entity "Front"
+entity "Floor"
+entity "Office"
+
+role "Clerk"
+role "Worker"
+role "Checker"
+role "Manager"
+role "Observer"
+role_binding "Clerk" for "Front"
+role_binding "Worker" for "Floor"
+role_binding "Checker" for "Office"
+role_binding "Manager" for "Office"
+role_binding "Observer" for "Office"
+
+resource "Order"
+resource "Piece"
+resource "Finding"
+resource "Signature"
+resource "Shipment"
+resource "Closing"
+
+flow "Order"
+    @interaction "receive"
+    @performed_by "Clerk"
+    @kind "intake"
+    @basis "declared"
+    @source ["GUIDE#1"]
+    from "Front" to "Floor"
+    quantity 1
+
+flow "Piece"
+    @interaction "make"
+    @performed_by "Worker"
+    @kind "work"
+    @after ["receive"]
+    @basis "declared"
+    @source ["GUIDE#2"]
+    from "Floor" to "Office"
+    quantity 1
+
+flow "Finding"
+    @interaction "check"
+    @performed_by "Checker"
+    @kind "review"
+    @after ["make"]
+    @reviews "make"
+    @basis "declared"
+    @source ["GUIDE#3"]
+    from "Office" to "Office"
+    quantity 1
+
+flow "Signature"
+    @interaction "sign"
+    @performed_by "Manager"
+    @kind "settlement"
+    @after ["check"]
+    @when "risk = high"
+    @requires "person"
+    @basis "declared"
+    @source ["GUIDE#4"]
+    from "Office" to "Office"
+    quantity 1
+
+flow "Shipment"
+    @interaction "freight"
+    @performed_by "Clerk"
+    @kind "work"
+    @after ["check"]
+    @when "weight > 50"
+    @basis "declared"
+    @source ["GUIDE#5"]
+    from "Front" to "Front"
+    quantity 1
+
+flow "Closing"
+    @interaction "close"
+    @performed_by "Manager"
+    @kind "settlement"
+    @after ["check"]
+    @basis "declared"
+    @source ["GUIDE#6"]
+    from "Office" to "Front"
+    quantity 1
+
+policy maker_did_not_check per Constraint Prohibition priority 9
+    @rationale "GUIDE 3: whoever makes a piece does not check it"
+    @tags ["source:GUIDE#3", "basis:declared", "separates:Worker|Checker"]
+    as: checked_by != made_by
+
+export entity "SeparationCheck" {
+    key check_id: string (min_length 1)
+    checked_by: string (min_length 1)
+    made_by: string (min_length 1)
+}
+export record SeparationInput {
+    check_id: string (min_length 1)
+    checked_by: string (min_length 1)
+    made_by: string (min_length 1)
+}
+export record SeparationOutput {
+    check_id: string (min_length 1)
+    checked_by: string (min_length 1)
+    made_by: string (min_length 1)
+}
+
+operation check_separation {
+    intent "whoever makes a piece does not check it"
+    direction inbound
+    actor Checker
+    access policy_governed by maker_did_not_check at precondition fails with separation_refused
+    input SeparationInput
+    output SeparationOutput
+    state SeparationCheck
+    effect creates SeparationCheck
+    transaction single_aggregate
+    failure separation_invalid for input_validation "a name is missing"
+    failure separation_refused for policy "whoever makes a piece does not check it"
+    failure separation_conflict for idempotency_conflict, concurrency_conflict "already checked with other names"
+    idempotency keyed_by check_id
+    concurrency unique_key check_id
+    evidence operation_trace
+    lifecycle synchronous_request_response
+}

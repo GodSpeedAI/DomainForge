@@ -102,8 +102,8 @@ fn list(flow: &ResolvedFlow, key: &str) -> Vec<String> {
     }
 }
 
-/// `fact op value`, the only condition form a step may carry.
-fn readable_condition(condition: &str) -> bool {
+/// `fact op value`, the only condition form a step may carry. EGM.md says what one means.
+pub fn readable_condition(condition: &str) -> bool {
     ["!=", "<=", ">=", "=", "<", ">"].iter().any(|op| {
         condition.split_once(op).is_some_and(|(fact, value)| {
             let (fact, value) = (fact.trim(), value.trim());
