@@ -13,6 +13,7 @@ concurrency:
 permissions:
   contents: write
   pull-requests: write
+  actions: write # start deploy.yml for the new tag
 
 jobs:
   release-please:
@@ -22,10 +23,7 @@ jobs:
       - id: release
         uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071
         with:
-          # Use the PAT so a tag created by Release Please emits the downstream
-          # push event consumed by deploy.yml. Refs created with GITHUB_TOKEN do
-          # not trigger another workflow.
-          token: ${{ secrets.CREATE_PR_TOKEN }}
+          token: ${{ github.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 
@@ -37,3 +35,13 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG_NAME: ${{ steps.release.outputs.tag_name }}
         run: gh release edit "$TAG_NAME" --title "$TAG_NAME"
+
+      - name: Publish the new tag
+        if: ${{ steps.release.outputs.release_created == 'true' }}
+        # A tag made with GITHUB_TOKEN starts no push workflow, but a dispatch
+        # is allowed. deploy.yml runs from the tag, exactly as on a tag push.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG_NAME: ${{ steps.release.outputs.tag_name }}
+        run: gh workflow run deploy.yml --ref "$TAG_NAME"

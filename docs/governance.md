@@ -144,8 +144,7 @@ defines the Rust workspace; `domainforge-core/Cargo.toml` is the sole published 
 
 | Secret | Used by | Purpose |
 |---|---|---|
-| `GITHUB_TOKEN` | All workflows | Automatic GitHub API token (cannot trigger downstream workflows) |
-| `CREATE_PR_TOKEN` | `release-please.yml`, `prepare-release.yml` | PAT for creating PRs and tags that trigger downstream workflows |
+| `GITHUB_TOKEN` | All workflows | Automatic GitHub API token. A tag it makes starts no workflow, so `release-please.yml` starts `deploy.yml` on the new tag |
 | `SOPS_AGE_KEY` | `release-pypi.yml`, `release-npm.yml`, `release-crates.yml` | Decrypts `secrets/secrets.yaml` via sops |
 | `PYPI_API_TOKEN` | `release-pypi.yml` | PyPI publishing fallback (primary token is sops-decrypted) |
 

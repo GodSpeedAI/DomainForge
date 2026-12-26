@@ -88,7 +88,7 @@ Do not manually create component-prefixed tags. The former manual `prepare-relea
 
 | Credential | Purpose |
 | --- | --- |
-| `CREATE_PR_TOKEN` | Allows Release Please-created tags to trigger `deploy.yml` |
+| `GITHUB_TOKEN` (automatic) | Release Please makes the release PR and the tag, then starts `deploy.yml` on that tag. Checks on a release PR start when a maintainer closes and reopens it |
 | `SOPS_AGE_KEY` | Decrypts the existing crates.io/PyPI publication credentials |
 | npm Trusted Publisher | Short-lived OIDC authentication for npm; no npm write token stored in GitHub |
 
