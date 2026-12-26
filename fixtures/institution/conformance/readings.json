@@ -3,7 +3,7 @@
  "about": "What every component must read out of organization.sea. Written by hand from the text, never generated.",
  "world": {
   "namespace": "conformance-organization",
-  "world_ref": "world:conformance-organization@sha256:70ba7e83887f6926197da871eb26f94cddc946d09bd860eff4bcbd64221a1393"
+  "world_ref": "world:conformance-organization@sha256:5c8b8429f2a44cbc2e0922e26d5dd89b2232903bf89b5e7e011e20b119351eda"
  },
  "steps": [
   {
@@ -162,7 +162,7 @@
    "applies": true
   },
   {
-   "when": "grade = very high",
+   "when": "grade = \"very high\"",
    "facts": {
     "grade": "Very High"
    },
@@ -307,7 +307,7 @@
   "risk = high and weight > 50 = true",
   "2nd = high",
   "the risk = high",
-  "risk == high",
+  "risk == high", "risk = high and urgent", "grade = very high", "risk = \"high",
   "risk-level = high"
  ],
  "cases": [

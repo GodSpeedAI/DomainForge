@@ -310,7 +310,7 @@ pub fn run(args: ProjectArgs) -> Result<()> {
             run_rego(&args, &graph, &source)?;
         }
         ProjectFormat::Institution => {
-            run_institution(&args, &graph, &source, registry.as_ref())?;
+            run_institution(&args, &source, registry.as_ref())?;
         }
         ProjectFormat::Gauge => {
             run_gauge(&args, &graph)?;
@@ -917,7 +917,6 @@ fn run_rego(args: &ProjectArgs, graph: &crate::graph::Graph, source: &str) -> Re
 
 fn run_institution(
     args: &ProjectArgs,
-    graph: &crate::graph::Graph,
     source: &str,
     registry: Option<&NamespaceRegistry>,
 ) -> Result<()> {
@@ -942,6 +941,9 @@ fn run_institution(
     let (logical, sources) =
         source_map_from_filesystem(&args.input, source, registry, namespace).map_err(render)?;
     let sources_json = serde_json::to_string(&sources.0)?;
+    // What is projected and what the world names are read from the same bytes.
+    let graph = crate::application::resolve::resolve_application_graph(&logical, &sources_json)
+        .map_err(render)?;
     let document =
         crate::application::resolve_semantic_envelope(&logical, &sources_json).map_err(render)?;
     let identity = DomainModelIdentity::from_document(
@@ -950,7 +952,7 @@ fn run_institution(
     );
     let name: WorldName = match args.world_name.as_deref() {
         Some(name) => name.to_string(),
-        None => crate::projection::institution::root_namespace(graph),
+        None => crate::projection::institution::root_namespace(&graph),
     }
     .parse()
     .map_err(|e| anyhow::anyhow!("--world-name: {e}"))?;
@@ -960,7 +962,7 @@ fn run_institution(
     std::fs::create_dir_all(&args.output)
         .with_context(|| format!("Failed to create {}", args.output.display()))?;
     let mut sink = crate::projection::sink::ArtifactSink::Dir(&args.output);
-    let files = crate::projection::institution::emit(graph, &world.to_string(), &mut sink)
+    let files = crate::projection::institution::emit(&graph, &world.to_string(), &mut sink)
         .map_err(|e| anyhow::anyhow!("institution projection failed: {e}"))?;
     println!(
         "Projected institution to {} ({} files)",

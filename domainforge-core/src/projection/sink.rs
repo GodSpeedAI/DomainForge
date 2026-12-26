@@ -29,6 +29,41 @@ impl ArtifactSink<'_> {
     }
 }
 
+impl ArtifactSink<'_> {
+    /// Write files that belong together. Nothing already there is touched until every file is ready beside its place.
+    pub fn write_together(&mut self, files: &[(&str, String)]) -> Result<(), String> {
+        let root = match self {
+            ArtifactSink::Dir(root) => *root,
+            ArtifactSink::Memory { .. } => {
+                return files
+                    .iter()
+                    .try_for_each(|(rel, text)| self.write(rel, text));
+            }
+        };
+        let waiting = |rel: &str| root.join(format!("{rel}.partial"));
+        let done = files
+            .iter()
+            .try_for_each(|(rel, text)| {
+                if root.join(rel).is_dir() {
+                    return Err(format!("{rel} is a folder"));
+                }
+                write_artifact(root, &format!("{rel}.partial"), text)
+            })
+            .and_then(|()| {
+                files.iter().try_for_each(|(rel, _)| {
+                    std::fs::rename(waiting(rel), root.join(rel))
+                        .map_err(|e| format!("failed to place {rel}: {e}"))
+                })
+            });
+        if done.is_err() {
+            for (rel, _) in files {
+                let _ = std::fs::remove_file(waiting(rel));
+            }
+        }
+        done
+    }
+}
+
 pub(crate) fn write_artifact(root: &Path, rel: &str, content: &str) -> Result<(), String> {
     let abs = root.join(rel);
     crate::projection::protobuf::validate_output_path(root, &abs)?;

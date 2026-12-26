@@ -89,7 +89,7 @@ fn the_event_map_can_be_recomputed_by_a_receiver() {
 
 #[test]
 fn what_the_model_does_not_settle_blocks_and_is_never_filled_in() {
-    let cases: [(&str, &str, &str); 9] = [
+    let cases = [
         ("    @performed_by \"Inspector\"\n", "", "STEP_WITHOUT_ROLE"),
         (
             "@performed_by \"Inspector\"",
@@ -126,6 +126,33 @@ fn what_the_model_does_not_settle_blocks_and_is_never_filled_in() {
             "@requires \"person\"",
             "@requires \"wizard\"",
             "UNKNOWN_REQUIREMENT",
+        ),
+        (
+            "risk = high",
+            "risk = high and urgent",
+            "UNREADABLE_CONDITION",
+        ),
+        ("    @kind \"decision\"\n", "", "UNKNOWN_KIND"),
+        (
+            "@requires \"person\"",
+            "@requires true",
+            "UNREADABLE_ANNOTATION",
+        ),
+        (
+            "@after [\"report\"]",
+            "@after [\"report\", \" \"]",
+            "UNREADABLE_ANNOTATION",
+        ),
+        (
+            "@source [\"SOP-1#2.2\"]",
+            "@source [\" \"]",
+            "DECLARED_WITHOUT_SOURCE",
+        ),
+        ("separates:", "separates:Ghost|", "UNREADABLE_SEPARATION"),
+        (
+            "\"separates:",
+            "\"separates:Operator|Inspector\", \"separates:",
+            "UNREADABLE_SEPARATION",
         ),
     ];
     for (from, to, code) in cases {
@@ -181,4 +208,49 @@ fn the_command_is_deterministic_and_the_world_moves_with_the_meaning() {
     };
     assert!(world(&first).starts_with("world:plant-quality@sha256:"));
     assert_ne!(world(&first), world(&run(&changed, "c")));
+}
+
+#[test]
+fn a_failed_write_leaves_the_earlier_files_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(INSTITUTION_FILE), "earlier").unwrap();
+    std::fs::create_dir(dir.path().join(EVENT_MAP_FILE)).unwrap();
+    let graph = parse_to_graph(&std::fs::read_to_string(fixture()).unwrap()).unwrap();
+    let mut sink = domainforge_core::projection::sink::ArtifactSink::Dir(dir.path());
+    let done = domainforge_core::projection::institution::emit(&graph, WORLD, &mut sink);
+    assert!(done.is_err());
+    let kept = std::fs::read_to_string(dir.path().join(INSTITUTION_FILE)).unwrap();
+    assert_eq!(kept, "earlier");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+}
+
+#[test]
+fn names_from_another_namespace_keep_their_own_identity_and_never_double() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = "@namespace \"shared\"\nrole \"Lead\"\nexport entity \"Depot\"\n";
+    std::fs::write(dir.path().join("shared.sea"), shared).unwrap();
+    let project = |own: &str, out: &str| -> Value {
+        let model = dir.path().join("own.sea");
+        let text = format!(
+            "@namespace \"own\"\nimport {{ Depot }} from \"./shared.sea\"\nentity \"Floor\"\nrole \"Hand\"\nresource \"Part\" in shared\n{own}\nflow \"Part\" @interaction \"make\" @performed_by \"Hand\" @kind \"work\" @basis \"declared\" @source [\"S#1\"] from \"Floor\" to \"Floor\" quantity 1\n"
+        );
+        std::fs::write(&model, text).unwrap();
+        let out = dir.path().join(out);
+        let done = Command::new(env!("CARGO_BIN_EXE_domainforge"))
+            .args(["project", "--format", "institution"])
+            .args([&model, &out])
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{done:?}");
+        serde_json::from_str(&std::fs::read_to_string(out.join(INSTITUTION_FILE)).unwrap()).unwrap()
+    };
+    let made = project("", "a");
+    assert_eq!(made["interactions"][0]["semantic_ref"], "shared::Part");
+    assert!(!blocking(&made).contains(&"NAME_TWICE"));
+    let twice = project("role \"Lead\"", "b");
+    assert!(
+        blocking(&twice).contains(&"NAME_TWICE"),
+        "{}",
+        twice["gaps"]
+    );
 }

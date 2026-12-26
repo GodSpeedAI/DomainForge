@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// The same value stands in every repository's test.
-const PIN: &str = "eb3950d807045cb36524f8092627856a4564c6f862406523ed0689f8d706cfce";
+const PIN: &str = "9c6ee8b0c2ebfaa7e35358f7365b99d271d15391e5317475aaa9215a3d41aeb0";
 
 fn home() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/institution/conformance")
@@ -41,21 +41,56 @@ fn the_fixture_is_the_pinned_one() {
     }
 }
 
-#[test]
-fn the_command_still_makes_exactly_these_files() {
-    let out = tempfile::tempdir().unwrap();
+/// Project a copy of the model that lies in `folder`; the world is taken out, because it also names the program's version.
+fn projected(folder: &Path) -> (String, [String; 2]) {
+    std::fs::create_dir_all(folder).unwrap();
+    let model = folder.join("organization.sea");
+    std::fs::copy(home().join("organization.sea"), &model).unwrap();
+    let out = folder.join("out");
     let run = Command::new(env!("CARGO_BIN_EXE_domainforge"))
         .args(["project", "--format", "institution", "--world-name"])
-        .arg("conformance-organization")
-        .arg(home().join("organization.sea"))
-        .arg(out.path())
+        .args([
+            Path::new("conformance-organization"),
+            model.as_path(),
+            out.as_path(),
+        ])
         .output()
         .unwrap();
     assert!(run.status.success(), "{run:?}");
-    for name in ["institution.json", "event-map.json"] {
-        let made = std::fs::read_to_string(out.path().join(name)).unwrap();
-        assert_eq!(made, text(name), "{name}");
+    let made = ["institution.json", "event-map.json"]
+        .map(|name| std::fs::read_to_string(out.join(name)).unwrap());
+    let world: Value = serde_json::from_str(&made[0]).unwrap();
+    let world = world["world_ref"].as_str().unwrap().to_string();
+    (
+        world.clone(),
+        made.map(|text| text.replace(&world, "WORLD")),
+    )
+}
+
+#[test]
+fn the_command_still_makes_exactly_these_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, made) = projected(dir.path());
+    let world = read("readings.json")["world"]["world_ref"].clone();
+    for (made, name) in made.iter().zip(["institution.json", "event-map.json"]) {
+        let kept = text(name).replace(world.as_str().unwrap(), "WORLD");
+        assert_eq!(*made, kept, "{name}");
     }
+}
+
+#[test]
+fn an_organization_is_the_same_world_wherever_its_folder_lies() {
+    let dir = tempfile::tempdir().unwrap();
+    let registry = "version = 1\ndefault_namespace = \"default\"\n\n[[namespaces]]\nnamespace = \"conformance-organization\"\npatterns = [\"**/*.sea\"]\n";
+    let mut worlds = Vec::new();
+    for place in ["here", "somewhere/else"] {
+        let plain = dir.path().join("plain").join(place);
+        let listed = dir.path().join("listed").join(place);
+        std::fs::create_dir_all(&listed).unwrap();
+        std::fs::write(listed.join(".sea-registry.toml"), registry).unwrap();
+        worlds.push((projected(&plain).0, projected(&listed).0));
+    }
+    assert_eq!(worlds[0], worlds[1]);
 }
 
 #[test]

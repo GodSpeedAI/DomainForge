@@ -34,10 +34,14 @@ pub fn emit(
     sink: &mut ArtifactSink,
 ) -> Result<Vec<String>, String> {
     let (institution, events) = build(graph, world_ref)?;
-    for (file, value) in [(INSTITUTION_FILE, institution), (EVENT_MAP_FILE, events)] {
-        let text = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
-        sink.write(file, &format!("{text}\n"))?;
-    }
+    let text = |value: &Value| {
+        let text = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
+        Ok::<_, String>(format!("{text}\n"))
+    };
+    sink.write_together(&[
+        (INSTITUTION_FILE, text(&institution)?),
+        (EVENT_MAP_FILE, text(&events)?),
+    ])?;
     Ok(vec![INSTITUTION_FILE.into(), EVENT_MAP_FILE.into()])
 }
 
@@ -56,6 +60,7 @@ pub fn project_institution_in_memory(
 
 struct Step {
     id: String,
+    /// Where the step's result is declared.
     namespace: String,
     resource: String,
     from: String,
@@ -95,11 +100,39 @@ fn list(flow: &ResolvedFlow, key: &str) -> Vec<String> {
     match flow.annotations.get(key) {
         Some(Value::Array(items)) => items
             .iter()
-            .filter_map(|v| v.as_str().map(str::to_string))
+            .filter_map(|v| v.as_str().map(|s| s.trim().to_string()))
+            .filter(|s| !s.is_empty())
             .collect(),
         Some(Value::String(one)) if !one.trim().is_empty() => vec![one.trim().to_string()],
         _ => Vec::new(),
     }
+}
+
+/// What a step says in a form it cannot be read in. Dropping it would lose a check, so it blocks.
+fn unreadable(flow: &ResolvedFlow) -> Vec<(&'static str, &'static str)> {
+    let words = |v: &Value| v.as_str().is_some_and(|s| !s.trim().is_empty());
+    let one = [
+        "interaction",
+        "performed_by",
+        "kind",
+        "reviews",
+        "when",
+        "requires",
+        "evidence",
+        "basis",
+    ];
+    let many = ["after", "source"];
+    let wrong = |keys: &[&'static str], fits: &dyn Fn(&Value) -> bool, form: &'static str| {
+        let bad = |key: &&&str| flow.annotations.get(**key).is_some_and(|v| !fits(v));
+        let found: Vec<_> = keys.iter().filter(bad).map(|key| (*key, form)).collect();
+        found
+    };
+    let mut found = wrong(&one, &words, "a text");
+    let texts = |v: &Value| words(v) || v.as_array().is_some_and(|all| all.iter().all(words));
+    found.extend(wrong(&many, &texts, "a list of texts"));
+    let minutes = |v: &Value| v.as_f64().is_some_and(|n| n > 0.0);
+    found.extend(wrong(&["within_minutes"], &minutes, "a number above zero"));
+    found
 }
 
 /// `fact op value`, the only condition form a step may carry. EGM.md says what one means.
@@ -107,8 +140,18 @@ pub fn readable_condition(condition: &str) -> bool {
     ["!=", "<=", ">=", "=", "<", ">"].iter().any(|op| {
         condition.split_once(op).is_some_and(|(fact, value)| {
             let (fact, value) = (fact.trim(), value.trim());
-            !value.is_empty()
-                && !value.contains(['=', '<', '>', '!'])
+            let quoted = ['"', '\'']
+                .iter()
+                .find_map(|q| value.strip_prefix(*q)?.strip_suffix(*q));
+            // Without quotes a value is one word: `risk = low and urgent` is two conditions, not a value.
+            let whole = match quoted {
+                Some(inner) => !inner.trim().is_empty(),
+                None => !value.is_empty() && !value.contains(char::is_whitespace),
+            };
+            whole
+                && !quoted
+                    .unwrap_or(value)
+                    .contains(['=', '<', '>', '!', '"', '\''])
                 && fact.starts_with(|c: char| c.is_ascii_alphabetic())
                 && fact.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         })
@@ -116,7 +159,15 @@ pub fn readable_condition(condition: &str) -> bool {
 }
 
 fn read_step(id: String, flow: &ResolvedFlow, gaps: &mut Gaps) -> Step {
-    let kind = text(flow, "kind").unwrap_or_else(|| "work".into());
+    for (key, form) in unreadable(flow) {
+        gaps.add(
+            "UNREADABLE_ANNOTATION",
+            &id,
+            true,
+            format!("Step {id} gives @{key} in a form that cannot be read; it must be {form}."),
+        );
+    }
+    let kind = text(flow, "kind").unwrap_or_else(|| "unknown".into());
     if !KINDS.contains(&kind.as_str()) {
         gaps.add(
             "UNKNOWN_KIND",
@@ -184,7 +235,7 @@ fn read_step(id: String, flow: &ResolvedFlow, gaps: &mut Gaps) -> Step {
         );
     }
     Step {
-        namespace: flow.namespace.clone(),
+        namespace: flow.resource_namespace.clone(),
         resource: flow.resource.clone(),
         from: flow.from.clone(),
         to: flow.to.clone(),
@@ -326,12 +377,32 @@ fn check_steps(steps: &[Step], roles: &BTreeSet<String>, gaps: &mut Gaps) {
     }
 }
 
-/// The two roles a `separates:A|B` tag keeps apart.
-fn separated(tags: &[String]) -> Option<(String, String)> {
-    tags.iter().find_map(|t| {
-        let (a, b) = t.strip_prefix("separates:")?.split_once('|')?;
-        Some((a.trim().to_string(), b.trim().to_string()))
-    })
+/// The two roles a `separates:A|B` tag keeps apart. A rule keeps one pair apart; `Err` when it says anything else.
+fn separated(tags: &[String]) -> Result<Option<(String, String)>, ()> {
+    let mut said = tags.iter().filter_map(|t| t.strip_prefix("separates:"));
+    let Some(pair) = said.next() else {
+        return Ok(None);
+    };
+    let (a, b) = pair.split_once('|').ok_or(())?;
+    let (a, b) = (a.trim().to_string(), b.trim().to_string());
+    if said.next().is_some() || a.is_empty() || b.is_empty() || a == b || b.contains('|') {
+        return Err(());
+    }
+    Ok(Some((a, b)))
+}
+
+/// Steps, rules and bindings name a role or a unit by its name alone, so one name may stand for one thing only.
+fn named_twice<'a>(kind: &str, names: impl Iterator<Item = &'a str>, gaps: &mut Gaps) {
+    let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
+    names.for_each(|name| *seen.entry(name).or_default() += 1);
+    for name in seen.iter().filter(|(_, n)| **n > 1).map(|(name, _)| name) {
+        gaps.add(
+            "NAME_TWICE",
+            name,
+            true,
+            format!("Two {kind} are called {name}, so nobody can tell which one is meant."),
+        );
+    }
 }
 
 fn build(graph: &Graph, world_ref: &str) -> Result<(Value, Value), String> {
@@ -346,10 +417,12 @@ fn build(graph: &Graph, world_ref: &str) -> Result<(Value, Value), String> {
     let mut steps = Vec::new();
     let mut other_flows = 0usize;
     for flow in &collect_flows(graph)? {
-        match text(flow, "interaction") {
-            Some(id) => steps.push(read_step(id, flow, &mut gaps)),
-            None => other_flows += 1,
+        if !flow.annotations.contains_key("interaction") {
+            other_flows += 1;
+            continue;
         }
+        let id = text(flow, "interaction").unwrap_or_else(|| flow.resource.clone());
+        steps.push(read_step(id, flow, &mut gaps));
     }
     steps.sort_by(|a, b| a.id.cmp(&b.id));
 
@@ -359,6 +432,8 @@ fn build(graph: &Graph, world_ref: &str) -> Result<(Value, Value), String> {
         .map(|r| r.name().to_string())
         .collect();
     check_steps(&steps, &role_names, &mut gaps);
+    let all_roles = graph.all_roles();
+    named_twice("roles", all_roles.iter().map(|r| r.name()), &mut gaps);
 
     // Policies, and the pairs of roles they keep apart.
     let mut policies = Vec::new();
@@ -367,7 +442,18 @@ fn build(graph: &Graph, world_ref: &str) -> Result<(Value, Value), String> {
     declared.sort_by(|a, b| (&a.namespace, &a.name).cmp(&(&b.namespace, &b.name)));
     for p in declared {
         let (semantic_ref, key) = concept(&p.namespace, &p.name);
-        let pair = separated(&p.tags);
+        let pair = separated(&p.tags).unwrap_or_else(|()| {
+            gaps.add(
+                "UNREADABLE_SEPARATION",
+                &p.name,
+                true,
+                format!(
+                    "Rule {} must keep exactly one pair of roles apart, written separates:A|B.",
+                    p.name
+                ),
+            );
+            None
+        });
         if let Some((a, b)) = &pair {
             for role in [a, b] {
                 if !role_names.contains(role) {
@@ -418,6 +504,11 @@ fn build(graph: &Graph, world_ref: &str) -> Result<(Value, Value), String> {
             names.into_iter().collect(),
         );
     }
+    named_twice(
+        "units",
+        units.keys().map(|(name, _)| name.as_str()),
+        &mut gaps,
+    );
     let mut roles = Vec::new();
     let mut all_roles = graph.all_roles();
     all_roles.sort_by(|a, b| (a.name(), a.namespace()).cmp(&(b.name(), b.namespace())));
