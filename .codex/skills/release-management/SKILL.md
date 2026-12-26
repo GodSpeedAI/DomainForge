@@ -70,8 +70,8 @@ version, proposed version, bump reason, and changelog delta. Do not commit.
 
 1. Confirm `main` is green with the latest required checks.
 2. Run the dry-run and summarize proposed component releases.
-3. Confirm release PRs exist. If missing, inspect `release-please.yml` runs and
-   `CREATE_PR_TOKEN`; `GITHUB_TOKEN` cannot trigger downstream tag workflows.
+3. Confirm release PRs exist. If missing, inspect `release-please.yml` runs.
+   Checks on a release PR start when it is closed and reopened by a person.
 4. If the user explicitly authorizes merging, merge the release PR. Otherwise
    tell the user which release PR to merge.
 5. After merge, verify the component tag exists and the expected publish
@@ -84,7 +84,7 @@ Check in order:
 
 1. Tag exists: `git ls-remote --tags origin 'refs/tags/*-v*'`.
 2. Tag matches `deploy.yml`: `domainforge-core-v*`, `domainforge-v*`, or `domainforge-typescript-v*`.
-3. Tag came from release-please using `CREATE_PR_TOKEN`, not `GITHUB_TOKEN`.
+3. The step "Publish the new tag" in `release-please.yml` ran. By hand: `gh workflow run deploy.yml --ref vX.Y.Z`.
 4. `deploy.yml` has not been disabled and Actions permissions are healthy.
 5. The dispatchable publish workflow file exists and is not disabled.
 
