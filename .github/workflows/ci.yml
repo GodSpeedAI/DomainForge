@@ -27,7 +27,7 @@ jobs:
   lint:
     name: Lint & Format
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20 # Passing runs already took up to 9 min 35 s.
     outputs:
       code: ${{ steps.scope.outputs.code }}
     steps:
