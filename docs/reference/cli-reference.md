@@ -74,6 +74,7 @@ domainforge project [OPTIONS] --format <FORMAT> <INPUT> <OUTPUT>
   - `rego`: OPA/Rego policy bundle with differential-tested decision contract
   - `openshell`: OpenShell v0.1.3 sandbox policy (`policy.yaml`)
   - `gauge`: Gauge specification Markdown suite
+  - `institution`: `institution.json` (units, roles, steps, separations, gaps) and `event-map.json` (which event means which step), both carrying the `world_ref`. `--world-name` names the world; the default is the namespace
   - `alloy`: Alloy relational logic specification
   - `devbox`: Devbox hermetic manifest
   - `dagger`: Dagger Python CI module

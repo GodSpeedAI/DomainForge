@@ -57,6 +57,7 @@ for gate/toolchain details.
 | Activation | Cell environment | `--format cell` | Devbox + Mise + dependency-set + sandbox/network + authority + evidence + `cell.lock` for a `Cell` declaration (see `docs/cell-environment-projections.md`) |
 | Authority | Cedar schema + policies | `--format cedar` | **Permissive baseline** (see below) |
 | Verification | Gauge spec | `--format gauge` | One scenario per Flow |
+| Operation | Institution manifest and event map | `--format institution` | One role, step, separation or gap per element |
 | Verification | Alloy model | `--format alloy` | Sigs + facts per Flow |
 | Verification | TLA+ spec | `--format tla` | State-machine; SANY+TLC verified |
 | Authority | OPA/Rego bundle | `--format rego` | Narrow policy subset lowered from the resolved graph; differential-tested against OPA 1.21.1 (see `docs/rego-projection.md`) |

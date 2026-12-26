@@ -1,0 +1,107 @@
+@namespace "plant-quality"
+@version "0.1.0"
+@owner "domainforge-fixtures"
+
+entity "Operations"
+entity "Quality"
+export entity "NonconformanceCase" {
+    key case_id: string (min_length 1)
+}
+
+role "Operator"
+role "Inspector"
+role "QualityEngineer"
+role "QualityManager"
+role_binding "Operator" for "Operations"
+role_binding "Inspector" for "Quality"
+role_binding "QualityEngineer" for "Quality"
+role_binding "QualityManager" for "Quality"
+
+resource "NonconformanceReport"
+resource "InspectionReport"
+resource "Disposition"
+resource "Release"
+
+flow "NonconformanceReport"
+    @interaction "report"
+    @performed_by "Operator"
+    @kind "intake"
+    @basis "declared"
+    @source ["SOP-1#2.1"]
+    from "Operations" to "Quality"
+    quantity 1
+
+flow "InspectionReport"
+    @interaction "inspect"
+    @performed_by "Inspector"
+    @kind "work"
+    @after ["report"]
+    @within_minutes 240
+    @evidence "measured values against the drawing"
+    @basis "declared"
+    @source ["SOP-1#2.2"]
+    from "Quality" to "Quality"
+    quantity 1
+
+flow "Disposition"
+    @interaction "dispose"
+    @performed_by "QualityEngineer"
+    @kind "decision"
+    @after ["inspect"]
+    @basis "declared"
+    @source ["SOP-1#2.3"]
+    from "Quality" to "Quality"
+    quantity 1
+
+flow "Release"
+    @interaction "approve"
+    @performed_by "QualityManager"
+    @kind "settlement"
+    @after ["dispose"]
+    @reviews "dispose"
+    @when "risk = high"
+    @requires "person"
+    @basis "inferred"
+    @source ["AUTH-1#row 3"]
+    from "Quality" to "Operations"
+    quantity 1
+
+policy disposer_did_not_inspect per Constraint Prohibition priority 9
+    @rationale "SOP-1 2.3: whoever disposes did not inspect"
+    @tags ["source:SOP-1#2.3", "basis:declared", "separates:Inspector|QualityEngineer"]
+    as: disposed_by != inspected_by
+
+export entity "SeparationCheck" {
+    key check_id: string (min_length 1)
+    disposed_by: string (min_length 1)
+    inspected_by: string (min_length 1)
+}
+export record SeparationInput {
+    check_id: string (min_length 1)
+    disposed_by: string (min_length 1)
+    inspected_by: string (min_length 1)
+}
+export record SeparationOutput {
+    check_id: string (min_length 1)
+    disposed_by: string (min_length 1)
+    inspected_by: string (min_length 1)
+}
+
+operation check_separation {
+    intent "whoever disposes did not inspect"
+    direction inbound
+    actor QualityEngineer
+    access policy_governed by disposer_did_not_inspect at precondition fails with separation_refused
+    input SeparationInput
+    output SeparationOutput
+    state SeparationCheck
+    effect creates SeparationCheck
+    transaction single_aggregate
+    failure separation_invalid for input_validation "a name is missing"
+    failure separation_refused for policy "whoever disposes did not inspect"
+    failure separation_conflict for idempotency_conflict, concurrency_conflict "already checked with other names"
+    idempotency keyed_by check_id
+    concurrency unique_key check_id
+    evidence operation_trace
+    lifecycle synchronous_request_response
+}

@@ -1,0 +1,143 @@
+{
+  "concepts": [
+    {
+      "declaration_key": "concept:d91f085c-6661-5fb4-8e54-deb1cdb138e4",
+      "kind": "role",
+      "semantic_ref": "conformance-organization::Checker"
+    },
+    {
+      "declaration_key": "concept:ca7a333e-c5e0-5100-9f3d-f683f6b337db",
+      "kind": "role",
+      "semantic_ref": "conformance-organization::Clerk"
+    },
+    {
+      "declaration_key": "concept:aaae2c2e-fa50-5e56-8b85-bb56de1dac85",
+      "kind": "resource",
+      "semantic_ref": "conformance-organization::Closing"
+    },
+    {
+      "declaration_key": "concept:7827c678-4cd6-545d-8839-3859c685e8f8",
+      "kind": "resource",
+      "semantic_ref": "conformance-organization::Finding"
+    },
+    {
+      "declaration_key": "concept:4d936f06-6f23-5b78-87db-6d46d1c544de",
+      "kind": "entity",
+      "semantic_ref": "conformance-organization::Floor"
+    },
+    {
+      "declaration_key": "concept:41c8a49a-9741-5d7e-b5fe-c4139f27090e",
+      "kind": "entity",
+      "semantic_ref": "conformance-organization::Front"
+    },
+    {
+      "declaration_key": "concept:03593642-facd-5b87-9418-b10f9d1b106d",
+      "kind": "role",
+      "semantic_ref": "conformance-organization::Manager"
+    },
+    {
+      "declaration_key": "concept:9138d54f-2db8-51d8-a302-8d6ef26b1cb1",
+      "kind": "role",
+      "semantic_ref": "conformance-organization::Observer"
+    },
+    {
+      "declaration_key": "concept:5d03768b-04ab-5c7f-a1d5-adbeda4a9ba5",
+      "kind": "entity",
+      "semantic_ref": "conformance-organization::Office"
+    },
+    {
+      "declaration_key": "concept:3af21cce-777a-5b15-8b7b-f39da178fbd8",
+      "kind": "resource",
+      "semantic_ref": "conformance-organization::Order"
+    },
+    {
+      "declaration_key": "concept:f24da722-d596-5990-8198-852164820605",
+      "kind": "resource",
+      "semantic_ref": "conformance-organization::Piece"
+    },
+    {
+      "declaration_key": "concept:d45dbd95-6810-57d3-9aaf-8a92a055a569",
+      "kind": "entity",
+      "semantic_ref": "conformance-organization::SeparationCheck"
+    },
+    {
+      "declaration_key": "concept:92de20b8-52aa-5231-99c0-979763d1891c",
+      "kind": "resource",
+      "semantic_ref": "conformance-organization::Shipment"
+    },
+    {
+      "declaration_key": "concept:f512c78b-efd1-51a7-a041-e9329e68aad6",
+      "kind": "resource",
+      "semantic_ref": "conformance-organization::Signature"
+    },
+    {
+      "declaration_key": "concept:6a9c001c-41b7-5f68-8c4f-d6b2821bd4f3",
+      "kind": "role",
+      "semantic_ref": "conformance-organization::Worker"
+    },
+    {
+      "declaration_key": "concept:7b9bcf93-df71-5927-b949-2e5e2c285f44",
+      "kind": "policy",
+      "semantic_ref": "conformance-organization::maker_did_not_check"
+    }
+  ],
+  "namespace": "conformance-organization",
+  "operations": [
+    {
+      "declaration_key": "concept:7827c678-4cd6-545d-8839-3859c685e8f8",
+      "operation": "check",
+      "role": "Checker",
+      "semantic_ref": "conformance-organization::Finding",
+      "source": [
+        "GUIDE#3"
+      ]
+    },
+    {
+      "declaration_key": "concept:aaae2c2e-fa50-5e56-8b85-bb56de1dac85",
+      "operation": "close",
+      "role": "Manager",
+      "semantic_ref": "conformance-organization::Closing",
+      "source": [
+        "GUIDE#6"
+      ]
+    },
+    {
+      "declaration_key": "concept:92de20b8-52aa-5231-99c0-979763d1891c",
+      "operation": "freight",
+      "role": "Clerk",
+      "semantic_ref": "conformance-organization::Shipment",
+      "source": [
+        "GUIDE#5"
+      ]
+    },
+    {
+      "declaration_key": "concept:f24da722-d596-5990-8198-852164820605",
+      "operation": "make",
+      "role": "Worker",
+      "semantic_ref": "conformance-organization::Piece",
+      "source": [
+        "GUIDE#2"
+      ]
+    },
+    {
+      "declaration_key": "concept:3af21cce-777a-5b15-8b7b-f39da178fbd8",
+      "operation": "receive",
+      "role": "Clerk",
+      "semantic_ref": "conformance-organization::Order",
+      "source": [
+        "GUIDE#1"
+      ]
+    },
+    {
+      "declaration_key": "concept:f512c78b-efd1-51a7-a041-e9329e68aad6",
+      "operation": "sign",
+      "role": "Manager",
+      "semantic_ref": "conformance-organization::Signature",
+      "source": [
+        "GUIDE#4"
+      ]
+    }
+  ],
+  "schema_version": "domainforge-event-map/v1",
+  "world_ref": "world:conformance-organization@sha256:5c8b8429f2a44cbc2e0922e26d5dd89b2232903bf89b5e7e011e20b119351eda"
+}

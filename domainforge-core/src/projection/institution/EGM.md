@@ -1,0 +1,28 @@
+# Institution Projection
+
+## Overview
+Projects a SEA `Graph` into what is needed to realize and observe an organization: `institution.json` (units, roles, steps, separations and what is unsettled) and `event-map.json` (which event means which step). A step is a `flow` with `@interaction` metadata; there is no new syntax.
+
+## Interface
+- `[mod.rs:emit]` — writes both files into an `ArtifactSink`; returns their relative paths.
+- `[mod.rs:project_institution_in_memory]` — graph in, `BTreeMap<path, content>` out, no filesystem.
+
+## Invariants
+- `[mod.rs]` — nobody is bound to a role here. Who holds a role is decided where the organization is realized.
+- `[mod.rs]` — what the model does not say becomes a `gap` with `blocks`. It is never filled in.
+- `[mod.rs]` — both files carry the same `world_ref`, so a receiver can refuse a map made for another version.
+- `[mod.rs]` — every `semantic_ref` can be recomputed from the namespace and the name.
+- Output is byte-identical from run to run.
+
+## What a condition means
+A step's `when` is `fact op value`, with `=`, `!=`, `<`, `<=`, `>` or `>=`. The fact is a letter followed by letters, digits or `_`. The value is one word, or a text in one pair of quotes: `grade = "very high"`. The text itself holds no quotation mark, apostrophe or comparison sign, so every component splits it the same way: write `owner = OBrien`, not `owner = "O'Brien"`. A step cannot ask two things, so `risk = low and urgent` is refused. Every component that decides whether a step applies follows these rules:
+
+- A fact that is missing or blank makes the answer unknown. Unknown is never "does not apply": a person decides, so no check is skipped for want of a record.
+- A number stays a number, however it is written out. Two numbers written in decimal are compared as numbers, so `5` equals `5.0`. Yes/no facts are the words `true` and `false`.
+- Other text is equal without regard to capitals, outer spaces or one pair of quotes around the value. `High` meets `risk = high`: a capital letter must not skip an approval.
+- `<`, `<=`, `>` and `>=` between anything but two numbers are unknown.
+
+`fixtures/institution/conformance` holds one organization and, in `readings.json`, what must be read out of it. DomainForge, SEA-Forge, Horizon and Workbench each test their own code against the same bytes. `scripts/institution_conformance.py` copies the fixture and checks the copies. The `.sea` text stays here; the others hold what is generated from it.
+
+## Verification
+- Run: `cargo test -p domainforge-core --features cli --test institution_projection_tests --test institution_conformance_tests`

@@ -97,6 +97,11 @@ pub struct ProjectArgs {
     #[arg(long)]
     pub only: Option<String>,
 
+    /// World name the `world_ref` is minted under (institution format only;
+    /// defaults to the model's namespace)
+    #[arg(long)]
+    pub world_name: Option<String>,
+
     pub input: PathBuf,
     pub output: PathBuf,
 }
@@ -158,6 +163,9 @@ pub enum ProjectFormat {
     Rego,
     #[value(name = "openshell")]
     OpenShell,
+    /// Realization operator: institution manifest and event map. Who is responsible for which step, what stays unsettled, and what an observed event may name (directory output)
+    #[value(name = "institution")]
+    Institution,
     /// Verification operator: Gauge spec — one scenario per Flow with Given/When/Then steps (directory output)
     #[value(name = "gauge")]
     Gauge,
@@ -300,6 +308,9 @@ pub fn run(args: ProjectArgs) -> Result<()> {
         }
         ProjectFormat::Rego => {
             run_rego(&args, &graph, &source)?;
+        }
+        ProjectFormat::Institution => {
+            run_institution(&args, &source, registry.as_ref())?;
         }
         ProjectFormat::Gauge => {
             run_gauge(&args, &graph)?;
@@ -898,6 +909,63 @@ fn run_rego(args: &ProjectArgs, graph: &crate::graph::Graph, source: &str) -> Re
     .map_err(|e| anyhow::anyhow!("rego projection failed: {e}"))?;
     println!(
         "Projected Rego bundle, contracts and fixtures to {} ({} files)",
+        args.output.display(),
+        files.len()
+    );
+    Ok(())
+}
+
+fn run_institution(
+    args: &ProjectArgs,
+    source: &str,
+    registry: Option<&NamespaceRegistry>,
+) -> Result<()> {
+    use crate::application::envelope::DomainModelIdentity;
+    use crate::application::world::{WorldName, WorldRef};
+    use crate::module::resolver::source_map_from_filesystem;
+    if args.recipe.is_some() {
+        return Err(anyhow::anyhow!(
+            "--recipe is not used by --format institution (the projection is model-driven)"
+        ));
+    }
+    if args.output.exists() && !args.output.is_dir() {
+        return Err(anyhow::anyhow!(
+            "Output path must be a directory for the institution projection"
+        ));
+    }
+    let render = |diagnostics: Vec<crate::application::ApplicationDiagnostic>| {
+        let messages: Vec<String> = diagnostics.into_iter().map(|d| d.message).collect();
+        anyhow::anyhow!("model did not resolve: {}", messages.join("; "))
+    };
+    let namespace = registry.and_then(|reg| reg.namespace_for(&args.input));
+    let (logical, sources) =
+        source_map_from_filesystem(&args.input, source, registry, namespace).map_err(render)?;
+    let sources_json = serde_json::to_string(&sources.0)?;
+    // What is projected and what the world names are read from the same bytes.
+    let graph = crate::application::resolve::resolve_application_graph(&logical, &sources_json)
+        .map_err(render)?;
+    let document =
+        crate::application::resolve_semantic_envelope(&logical, &sources_json).map_err(render)?;
+    let identity = DomainModelIdentity::from_document(
+        &document,
+        crate::cli::envelope::registry_content_hash(registry).as_deref(),
+    );
+    let name: WorldName = match args.world_name.as_deref() {
+        Some(name) => name.to_string(),
+        None => crate::projection::institution::root_namespace(&graph),
+    }
+    .parse()
+    .map_err(|e| anyhow::anyhow!("--world-name: {e}"))?;
+    let world =
+        WorldRef::from_identity(name, &identity).map_err(|e| anyhow::anyhow!("world_ref: {e}"))?;
+
+    std::fs::create_dir_all(&args.output)
+        .with_context(|| format!("Failed to create {}", args.output.display()))?;
+    let mut sink = crate::projection::sink::ArtifactSink::Dir(&args.output);
+    let files = crate::projection::institution::emit(&graph, &world.to_string(), &mut sink)
+        .map_err(|e| anyhow::anyhow!("institution projection failed: {e}"))?;
+    println!(
+        "Projected institution to {} ({} files)",
         args.output.display(),
         files.len()
     );

@@ -1,0 +1,296 @@
+{
+  "gaps": [
+    {
+      "blocks": false,
+      "code": "ROLE_WITHOUT_WORK",
+      "element": "Observer",
+      "meaning": "No step is given to Observer."
+    }
+  ],
+  "interactions": [
+    {
+      "after": [
+        "make"
+      ],
+      "basis": "declared",
+      "declaration_key": "concept:7827c678-4cd6-545d-8839-3859c685e8f8",
+      "evidence": null,
+      "from": "Office",
+      "id": "check",
+      "kind": "review",
+      "performed_by": "Checker",
+      "requires_person": false,
+      "resource": "Finding",
+      "reviews": "make",
+      "semantic_ref": "conformance-organization::Finding",
+      "source": [
+        "GUIDE#3"
+      ],
+      "to": "Office",
+      "when": null,
+      "within_minutes": null
+    },
+    {
+      "after": [
+        "check"
+      ],
+      "basis": "declared",
+      "declaration_key": "concept:aaae2c2e-fa50-5e56-8b85-bb56de1dac85",
+      "evidence": null,
+      "from": "Office",
+      "id": "close",
+      "kind": "settlement",
+      "performed_by": "Manager",
+      "requires_person": false,
+      "resource": "Closing",
+      "reviews": null,
+      "semantic_ref": "conformance-organization::Closing",
+      "source": [
+        "GUIDE#6"
+      ],
+      "to": "Front",
+      "when": null,
+      "within_minutes": null
+    },
+    {
+      "after": [
+        "check"
+      ],
+      "basis": "declared",
+      "declaration_key": "concept:92de20b8-52aa-5231-99c0-979763d1891c",
+      "evidence": null,
+      "from": "Front",
+      "id": "freight",
+      "kind": "work",
+      "performed_by": "Clerk",
+      "requires_person": false,
+      "resource": "Shipment",
+      "reviews": null,
+      "semantic_ref": "conformance-organization::Shipment",
+      "source": [
+        "GUIDE#5"
+      ],
+      "to": "Front",
+      "when": "weight > 50",
+      "within_minutes": null
+    },
+    {
+      "after": [
+        "receive"
+      ],
+      "basis": "declared",
+      "declaration_key": "concept:f24da722-d596-5990-8198-852164820605",
+      "evidence": null,
+      "from": "Floor",
+      "id": "make",
+      "kind": "work",
+      "performed_by": "Worker",
+      "requires_person": false,
+      "resource": "Piece",
+      "reviews": null,
+      "semantic_ref": "conformance-organization::Piece",
+      "source": [
+        "GUIDE#2"
+      ],
+      "to": "Office",
+      "when": null,
+      "within_minutes": null
+    },
+    {
+      "after": [],
+      "basis": "declared",
+      "declaration_key": "concept:3af21cce-777a-5b15-8b7b-f39da178fbd8",
+      "evidence": null,
+      "from": "Front",
+      "id": "receive",
+      "kind": "intake",
+      "performed_by": "Clerk",
+      "requires_person": false,
+      "resource": "Order",
+      "reviews": null,
+      "semantic_ref": "conformance-organization::Order",
+      "source": [
+        "GUIDE#1"
+      ],
+      "to": "Floor",
+      "when": null,
+      "within_minutes": null
+    },
+    {
+      "after": [
+        "check"
+      ],
+      "basis": "declared",
+      "declaration_key": "concept:f512c78b-efd1-51a7-a041-e9329e68aad6",
+      "evidence": null,
+      "from": "Office",
+      "id": "sign",
+      "kind": "settlement",
+      "performed_by": "Manager",
+      "requires_person": true,
+      "resource": "Signature",
+      "reviews": null,
+      "semantic_ref": "conformance-organization::Signature",
+      "source": [
+        "GUIDE#4"
+      ],
+      "to": "Office",
+      "when": "risk = high",
+      "within_minutes": null
+    }
+  ],
+  "measures": [],
+  "namespace": "conformance-organization",
+  "not_carried": {
+    "flows_without_interaction": 0
+  },
+  "policies": [
+    {
+      "declaration_key": "concept:7b9bcf93-df71-5927-b949-2e5e2c285f44",
+      "kind": "Constraint",
+      "modality": "Prohibition",
+      "name": "maker_did_not_check",
+      "rationale": "GUIDE 3: whoever makes a piece does not check it",
+      "semantic_ref": "conformance-organization::maker_did_not_check",
+      "separates": [
+        "Worker",
+        "Checker"
+      ],
+      "tags": [
+        "source:GUIDE#3",
+        "basis:declared",
+        "separates:Worker|Checker"
+      ]
+    }
+  ],
+  "roles": [
+    {
+      "binding": null,
+      "declaration_key": "concept:d91f085c-6661-5fb4-8e54-deb1cdb138e4",
+      "independent_of": [
+        "Worker"
+      ],
+      "may_be": [
+        "person",
+        "expert",
+        "program"
+      ],
+      "name": "Checker",
+      "performs": [],
+      "reviews": [
+        "check"
+      ],
+      "semantic_ref": "conformance-organization::Checker",
+      "units": [
+        "Office"
+      ]
+    },
+    {
+      "binding": null,
+      "declaration_key": "concept:ca7a333e-c5e0-5100-9f3d-f683f6b337db",
+      "independent_of": [],
+      "may_be": [
+        "person",
+        "expert",
+        "program"
+      ],
+      "name": "Clerk",
+      "performs": [
+        "freight",
+        "receive"
+      ],
+      "reviews": [],
+      "semantic_ref": "conformance-organization::Clerk",
+      "units": [
+        "Front"
+      ]
+    },
+    {
+      "binding": null,
+      "declaration_key": "concept:03593642-facd-5b87-9418-b10f9d1b106d",
+      "independent_of": [],
+      "may_be": [
+        "person"
+      ],
+      "name": "Manager",
+      "performs": [
+        "close",
+        "sign"
+      ],
+      "reviews": [],
+      "semantic_ref": "conformance-organization::Manager",
+      "units": [
+        "Office"
+      ]
+    },
+    {
+      "binding": null,
+      "declaration_key": "concept:9138d54f-2db8-51d8-a302-8d6ef26b1cb1",
+      "independent_of": [],
+      "may_be": [
+        "person",
+        "expert",
+        "program"
+      ],
+      "name": "Observer",
+      "performs": [],
+      "reviews": [],
+      "semantic_ref": "conformance-organization::Observer",
+      "units": [
+        "Office"
+      ]
+    },
+    {
+      "binding": null,
+      "declaration_key": "concept:6a9c001c-41b7-5f68-8c4f-d6b2821bd4f3",
+      "independent_of": [
+        "Checker"
+      ],
+      "may_be": [
+        "person",
+        "expert",
+        "program"
+      ],
+      "name": "Worker",
+      "performs": [
+        "make"
+      ],
+      "reviews": [],
+      "semantic_ref": "conformance-organization::Worker",
+      "units": [
+        "Floor"
+      ]
+    }
+  ],
+  "schema_version": "domainforge-institution/v1",
+  "status": "proposed",
+  "units": [
+    {
+      "declaration_key": "concept:4d936f06-6f23-5b78-87db-6d46d1c544de",
+      "name": "Floor",
+      "roles": [
+        "Worker"
+      ],
+      "semantic_ref": "conformance-organization::Floor"
+    },
+    {
+      "declaration_key": "concept:41c8a49a-9741-5d7e-b5fe-c4139f27090e",
+      "name": "Front",
+      "roles": [
+        "Clerk"
+      ],
+      "semantic_ref": "conformance-organization::Front"
+    },
+    {
+      "declaration_key": "concept:5d03768b-04ab-5c7f-a1d5-adbeda4a9ba5",
+      "name": "Office",
+      "roles": [
+        "Checker",
+        "Manager",
+        "Observer"
+      ],
+      "semantic_ref": "conformance-organization::Office"
+    }
+  ],
+  "world_ref": "world:conformance-organization@sha256:5c8b8429f2a44cbc2e0922e26d5dd89b2232903bf89b5e7e011e20b119351eda"
+}

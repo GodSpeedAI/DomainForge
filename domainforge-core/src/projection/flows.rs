@@ -25,6 +25,8 @@ pub struct ResolvedFlow {
     pub to: String,
     pub quantity: String,
     pub namespace: String,
+    /// Where the resource is declared, which need not be where the flow is.
+    pub resource_namespace: String,
     /// Flow annotations (e.g. `@cqrs { "kind": "command" }`) copied from the
     /// graph flow's attribute map. `BTreeMap` gives deterministic ordering.
     pub annotations: BTreeMap<String, serde_json::Value>,
@@ -83,18 +85,21 @@ pub fn collect_flows(graph: &Graph) -> Result<Vec<ResolvedFlow>, FlowError> {
         .iter()
         .map(|e| (e.id().to_string(), e.name().to_string()))
         .collect();
-    let resource_name: BTreeMap<String, String> = graph
+    let resources: BTreeMap<String, (String, String)> = graph
         .all_resources()
         .iter()
-        .map(|r| (r.id().to_string(), r.name().to_string()))
+        .map(|r| {
+            let named = (r.name().to_string(), r.namespace().to_string());
+            (r.id().to_string(), named)
+        })
         .collect();
 
     let mut flows: Vec<ResolvedFlow> = Vec::new();
     for f in graph.all_flows() {
-        let (Some(from), Some(to), Some(resource)) = (
+        let (Some(from), Some(to), Some((resource, resource_namespace))) = (
             entity_name.get(&f.from_id().to_string()),
             entity_name.get(&f.to_id().to_string()),
-            resource_name.get(&f.resource_id().to_string()),
+            resources.get(&f.resource_id().to_string()),
         ) else {
             return Err(FlowError::DanglingReference {
                 flow_id: f.id().to_string(),
@@ -106,6 +111,7 @@ pub fn collect_flows(graph: &Graph) -> Result<Vec<ResolvedFlow>, FlowError> {
             to: to.clone(),
             quantity: f.quantity().to_string(),
             namespace: f.namespace().to_string(),
+            resource_namespace: resource_namespace.clone(),
             annotations: f
                 .attributes()
                 .iter()

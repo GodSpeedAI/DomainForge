@@ -452,10 +452,10 @@ pub(crate) fn registry_content_hash(registry: Option<&NamespaceRegistry>) -> Opt
         Ok(files) => files
             .iter()
             .map(|binding| {
-                (
-                    binding.path.to_string_lossy().to_string(),
-                    binding.namespace.clone(),
-                )
+                // Relative to the registry: a world is the same world on every machine.
+                let path = binding.path.strip_prefix(registry.root());
+                let path = path.unwrap_or(&binding.path).to_string_lossy();
+                (path.replace('\\', "/"), binding.namespace.clone())
             })
             .collect(),
         Err(_) => return None,
