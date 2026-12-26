@@ -68,10 +68,9 @@ jobs:
     name: Publish domainforge-core to crates.io
     needs: validate
     uses: ./.github/workflows/release-crates.yml
-    secrets: inherit
     permissions:
       contents: read
-      packages: write
+      id-token: write
 
   deploy-pypi:
     name: Publish domainforge wheels to PyPI

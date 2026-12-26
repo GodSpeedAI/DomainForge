@@ -101,7 +101,7 @@ Configuration for custom unit systems:
 
 ## CI usage
 
-- GitHub Actions workflows `release-*.yml` set `MATURIN_PYPI_TOKEN`, `NPM_TOKEN`, and `CARGO_REGISTRY_TOKEN` for publishing.
+- GitHub Actions workflows `release-*.yml` set `MATURIN_PYPI_TOKEN` and `NPM_TOKEN` for publishing. crates.io trusts the workflow itself (Trusted Publishing), so it needs no stored token.
 - Cache heavy dependencies (`~/.cargo`, `node_modules`, `~/.cache/pip`) to speed up lint/test runs.
 - Example snippet:
 
