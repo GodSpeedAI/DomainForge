@@ -15,7 +15,7 @@ Projects a SEA `Graph` into what is needed to realize and observe an organizatio
 - Output is byte-identical from run to run.
 
 ## What a condition means
-A step's `when` is `fact op value`, with `=`, `!=`, `<`, `<=`, `>` or `>=`. The fact is a letter followed by letters, digits or `_`. The value is one word, or a text in one pair of quotes: `grade = "very high"`. A step cannot ask two things, so `risk = low and urgent` is refused. Every component that decides whether a step applies follows these rules:
+A step's `when` is `fact op value`, with `=`, `!=`, `<`, `<=`, `>` or `>=`. The fact is a letter followed by letters, digits or `_`. The value is one word, or a text in one pair of quotes: `grade = "very high"`. The text itself holds no quotation mark, apostrophe or comparison sign, so every component splits it the same way: write `owner = OBrien`, not `owner = "O'Brien"`. A step cannot ask two things, so `risk = low and urgent` is refused. Every component that decides whether a step applies follows these rules:
 
 - A fact that is missing or blank makes the answer unknown. Unknown is never "does not apply": a person decides, so no check is skipped for want of a record.
 - A number stays a number, however it is written out. Two numbers written in decimal are compared as numbers, so `5` equals `5.0`. Yes/no facts are the words `true` and `false`.

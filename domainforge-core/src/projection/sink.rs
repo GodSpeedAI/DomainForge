@@ -40,14 +40,18 @@ impl ArtifactSink<'_> {
                     .try_for_each(|(rel, text)| self.write(rel, text));
             }
         };
-        let waiting = |rel: &str| root.join(format!("{rel}.partial"));
+        // Two runs into one folder never share a waiting file.
+        static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let partial = |rel: &str| format!("{rel}.{}-{call}.partial", std::process::id());
+        let waiting = |rel: &str| root.join(partial(rel));
         let done = files
             .iter()
             .try_for_each(|(rel, text)| {
                 if root.join(rel).is_dir() {
                     return Err(format!("{rel} is a folder"));
                 }
-                write_artifact(root, &format!("{rel}.partial"), text)
+                write_artifact(root, &partial(rel), text)
             })
             .and_then(|()| {
                 files.iter().try_for_each(|(rel, _)| {

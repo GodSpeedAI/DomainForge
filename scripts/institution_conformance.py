@@ -23,8 +23,11 @@ def sums(folder: Path) -> str:
 
 
 def problem(folder: Path) -> str | None:
+    folder = folder.resolve()
     files = FILES if folder == HOME else COPIED
     missing = [f for f in [*files, "SHA256SUMS"] if not (folder / f).is_file()]
+    if folder != HOME and any(folder.glob("*.sea")):
+        return "holds a .sea file; the model's source stays with DomainForge, so remove it"
     if missing:
         return f"missing {', '.join(missing)}"
     if (folder / "SHA256SUMS").read_text() != (HOME / "SHA256SUMS").read_text():
