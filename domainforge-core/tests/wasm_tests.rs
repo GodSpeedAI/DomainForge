@@ -358,7 +358,7 @@ mod application_contract_wasm_tests {
     fn cross_binding_golden_hashes() {
         use sha2::{Digest, Sha256};
         const CONTRACT_GOLDEN_SHA256: &str =
-            "sha256:6875648973c33641b01ea9869aa14a1981d31cec29ce7c160d48712a8e9ad89c";
+            "sha256:5c1658551e75bda4f315bf80f6926c389362be5f129693fe9513f7ecf978ab10";
         let raw = Graph::resolve_application_contract_json(
             "flagship/query-read.sea".into(),
             flagship_sources_json(),
