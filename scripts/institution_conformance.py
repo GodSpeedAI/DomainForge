@@ -3,7 +3,7 @@
 
   institution_conformance.py seal            write SHA256SUMS after a deliberate change here
   institution_conformance.py copy  DIR...    copy the fixture into other checkouts
-  institution_conformance.py check DIR...    fail unless each copy is byte for byte this one
+  institution_conformance.py check DIR...    fail unless each copy is byte for byte this one, without the .sea text
 
 DIR is the folder that holds the copy, for example ../horizon/test/fixtures/institution-conformance.
 """
@@ -12,7 +12,10 @@ import sys
 from pathlib import Path
 
 HOME = Path(__file__).resolve().parent.parent / "fixtures/institution/conformance"
+# Only DomainForge holds the model's text. A second .sea file elsewhere would be a second authority.
+SOURCE = "organization.sea"
 FILES = ["event-map.json", "institution.json", "organization.sea", "readings.json"]
+COPIED = [f for f in FILES if f != SOURCE]
 
 
 def sums(folder: Path) -> str:
@@ -20,12 +23,14 @@ def sums(folder: Path) -> str:
 
 
 def problem(folder: Path) -> str | None:
-    missing = [f for f in [*FILES, "SHA256SUMS"] if not (folder / f).is_file()]
+    files = FILES if folder == HOME else COPIED
+    missing = [f for f in [*files, "SHA256SUMS"] if not (folder / f).is_file()]
     if missing:
         return f"missing {', '.join(missing)}"
     if (folder / "SHA256SUMS").read_text() != (HOME / "SHA256SUMS").read_text():
         return "SHA256SUMS is of another version of the fixture"
-    return None if sums(folder) == sums(HOME) else "a file was changed"
+    changed = [f for f in files if (folder / f).read_bytes() != (HOME / f).read_bytes()]
+    return f"changed: {', '.join(changed)}" if changed or sums(HOME) != (HOME / "SHA256SUMS").read_text() else None
 
 
 def main(args: list[str]) -> int:
@@ -44,7 +49,7 @@ def main(args: list[str]) -> int:
     for folder in folders:
         if verb == "copy":
             folder.mkdir(parents=True, exist_ok=True)
-            for f in [*FILES, "SHA256SUMS"]:
+            for f in [*COPIED, "SHA256SUMS"]:
                 (folder / f).write_bytes((HOME / f).read_bytes())
         found = problem(folder)
         bad += found is not None
