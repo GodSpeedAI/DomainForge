@@ -1,7 +1,7 @@
 {
   "actors": [
     {
-      "declaration_key": "concept:c362668f-4bea-5417-baec-0a32ffeb8f0f",
+      "declaration_key": "concept:a1762d86-7006-53c4-8d26-b076c5674025",
       "id": "checker_office",
       "role": "Checker",
       "semantic_ref": "conformance-organization::checker_office",
@@ -9,7 +9,7 @@
       "unit": "Office"
     },
     {
-      "declaration_key": "concept:f2b00475-adc1-5086-a752-852594ad6ca2",
+      "declaration_key": "concept:8c577a13-65e9-5c8e-80ad-5f081852af81",
       "id": "clerk_front",
       "role": "Clerk",
       "semantic_ref": "conformance-organization::clerk_front",
@@ -17,7 +17,7 @@
       "unit": "Front"
     },
     {
-      "declaration_key": "concept:64e48965-4caa-5249-a3ad-6ec355306838",
+      "declaration_key": "concept:4d2fe075-8340-53f6-bb67-07e095e1fa1f",
       "id": "manager_office",
       "role": "Manager",
       "semantic_ref": "conformance-organization::manager_office",
@@ -25,7 +25,7 @@
       "unit": "Office"
     },
     {
-      "declaration_key": "concept:648ca855-63e4-563d-bcaa-0d32cf7e6208",
+      "declaration_key": "concept:62409ef5-9a41-57c9-aacc-59a7e18fef0c",
       "id": "worker_floor",
       "role": "Worker",
       "semantic_ref": "conformance-organization::worker_floor",
@@ -36,7 +36,7 @@
   "capacities": [
     {
       "amount": 5.0,
-      "declaration_key": "concept:bcb5dc2c-5b37-5fa8-b6fe-a2eb866cd996",
+      "declaration_key": "concept:09b05a2d-4af1-585d-997f-fdc49daa3a63",
       "holder": "Floor",
       "id": "floor_capacity",
       "resource": "Piece",
@@ -46,7 +46,7 @@
   ],
   "commitments": [
     {
-      "declaration_key": "concept:0a2483b5-0ad1-565c-be86-50160d6ed2a0",
+      "declaration_key": "concept:1197e7ab-f771-5d7d-b2cd-8c577987fc77",
       "id": "delivery_sla",
       "interaction": "close",
       "obligation": "Every received order closes after independent check",
@@ -72,7 +72,7 @@
   ],
   "duties": [
     {
-      "declaration_key": "concept:ee657803-62c5-59f2-ae6b-2ac1b29f53de",
+      "declaration_key": "concept:5c1f5edf-6612-5cc1-a896-ba5ea1e9662c",
       "id": "fulfill_orders",
       "max_open": 2.0,
       "max_per_day": 20.0,
@@ -299,7 +299,7 @@
       "name": "PieceReview",
       "semantic_ref": "conformance-organization::PieceReview",
       "to": "Checker",
-      "via": null
+      "via": "Piece"
     },
     {
       "declaration_key": "concept:3af21cce-777a-5b15-8b7b-f39da178fbd8",

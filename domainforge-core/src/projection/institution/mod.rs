@@ -418,18 +418,20 @@ fn build(graph: &Graph, world_ref: &str) -> Result<(Value, Value), String> {
     let mut flow_relations = Vec::new();
     let mut other_flows = 0usize;
     for flow in &collect_flows(graph)? {
-        if flow.annotations.contains_key("interaction") {
+        let is_interaction = flow.annotations.contains_key("interaction");
+        if is_interaction {
             let id = text(flow, "interaction").unwrap_or_else(|| flow.resource.clone());
             steps.push(read_step(id, flow, &mut gaps));
-        } else if let Some(kind) = text(flow, "relation") {
+        }
+        if let Some(kind) = text(flow, "relation") {
             flow_relations.push((
                 flow.from.clone(),
                 flow.to.clone(),
                 kind,
                 flow.resource.clone(),
-                flow.namespace.clone(),
+                flow.resource_namespace.clone(),
             ));
-        } else {
+        } else if !is_interaction {
             other_flows += 1;
         }
     }
@@ -620,11 +622,17 @@ fn build(graph: &Graph, world_ref: &str) -> Result<(Value, Value), String> {
             .get_role(rel.object_role())
             .map(|r| r.name().to_string())
             .unwrap_or_else(|| rel.object_role().to_string());
-        let via = rel
-            .via_flow()
-            .and_then(|fid| graph.get_flow(fid))
-            .and_then(|f| graph.get_resource(f.resource_id()))
-            .map(|r| r.name().to_string());
+        let via = rel.via_flow().and_then(|vid| {
+            graph
+                .get_resource(vid)
+                .map(|r| r.name().to_string())
+                .or_else(|| {
+                    graph
+                        .get_flow(vid)
+                        .and_then(|f| graph.get_resource(f.resource_id()))
+                        .map(|r| r.name().to_string())
+                })
+        });
         relations.push(json!({
             "name": rel.name(),
             "semantic_ref": semantic_ref,
@@ -657,58 +665,102 @@ fn build(graph: &Graph, world_ref: &str) -> Result<(Value, Value), String> {
         (a.entity_type(), a.namespace(), a.name()).cmp(&(b.entity_type(), b.namespace(), b.name()))
     });
     for inst in entity_instances {
-        let (semantic_ref, key) = concept(inst.namespace(), inst.name());
+        let semantic_ref = format!("{}::{}", inst.namespace(), inst.name());
+        let key = format!("concept:{}", inst.id());
         let mut obj = serde_json::Map::new();
-        obj.insert("id".into(), json!(inst.name()));
-        obj.insert("semantic_ref".into(), json!(semantic_ref));
-        obj.insert("declaration_key".into(), json!(key));
         let mut sorted_fields: Vec<(&String, &Value)> = inst.fields().iter().collect();
         sorted_fields.sort_by(|a, b| a.0.cmp(b.0));
         for (k, v) in sorted_fields {
             obj.insert(k.clone(), v.clone());
         }
+        // Insert generated identity metadata last so untyped instance fields cannot overwrite it.
+        obj.insert("id".into(), json!(inst.name()));
+        obj.insert("semantic_ref".into(), json!(semantic_ref));
+        obj.insert("declaration_key".into(), json!(key));
         match inst.entity_type() {
             "Actor" => {
-                if let Some(role) = inst.get_field("role").and_then(|v| v.as_str()) {
-                    if !role_names.contains(role) {
-                        gaps.add(
-                            "UNKNOWN_ROLE",
-                            inst.name(),
-                            true,
-                            format!("Actor {} references unknown role {role}.", inst.name()),
-                        );
+                if let Some(val) = inst.get_field("role") {
+                    match val.as_str() {
+                        Some(role) if !role_names.contains(role) => {
+                            gaps.add(
+                                "UNKNOWN_ROLE",
+                                inst.name(),
+                                true,
+                                format!("Actor {} references unknown role {role}.", inst.name()),
+                            );
+                        }
+                        None => {
+                            gaps.add(
+                                "UNKNOWN_ROLE",
+                                inst.name(),
+                                true,
+                                format!(
+                                    "Actor {} has non-string role reference {val}.",
+                                    inst.name()
+                                ),
+                            );
+                        }
+                        Some(_) => {}
                     }
                 }
                 actors.push(Value::Object(obj));
             }
             "StandingDuty" => {
-                if let Some(owner) = inst.get_field("owner").and_then(|v| v.as_str()) {
-                    if !role_names.contains(owner) {
-                        gaps.add(
-                            "UNKNOWN_ROLE",
-                            inst.name(),
-                            true,
-                            format!(
-                                "StandingDuty {} names unknown owner role {owner}.",
-                                inst.name()
-                            ),
-                        );
+                if let Some(val) = inst.get_field("owner") {
+                    match val.as_str() {
+                        Some(owner) if !role_names.contains(owner) => {
+                            gaps.add(
+                                "UNKNOWN_ROLE",
+                                inst.name(),
+                                true,
+                                format!(
+                                    "StandingDuty {} names unknown owner role {owner}.",
+                                    inst.name()
+                                ),
+                            );
+                        }
+                        None => {
+                            gaps.add(
+                                "UNKNOWN_ROLE",
+                                inst.name(),
+                                true,
+                                format!(
+                                    "StandingDuty {} has non-string owner reference {val}.",
+                                    inst.name()
+                                ),
+                            );
+                        }
+                        Some(_) => {}
                     }
                 }
                 duties.push(Value::Object(obj));
             }
             "ResourceCapacity" => {
-                if let Some(res) = inst.get_field("resource").and_then(|v| v.as_str()) {
-                    if !resource_names.contains(res) {
-                        gaps.add(
-                            "UNKNOWN_RESOURCE",
-                            inst.name(),
-                            true,
-                            format!(
-                                "ResourceCapacity {} names unknown resource {res}.",
-                                inst.name()
-                            ),
-                        );
+                if let Some(val) = inst.get_field("resource") {
+                    match val.as_str() {
+                        Some(res) if !resource_names.contains(res) => {
+                            gaps.add(
+                                "UNKNOWN_RESOURCE",
+                                inst.name(),
+                                true,
+                                format!(
+                                    "ResourceCapacity {} names unknown resource {res}.",
+                                    inst.name()
+                                ),
+                            );
+                        }
+                        None => {
+                            gaps.add(
+                                "UNKNOWN_RESOURCE",
+                                inst.name(),
+                                true,
+                                format!(
+                                    "ResourceCapacity {} has non-string resource reference {val}.",
+                                    inst.name()
+                                ),
+                            );
+                        }
+                        Some(_) => {}
                     }
                 }
                 capacities.push(Value::Object(obj));

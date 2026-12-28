@@ -81,24 +81,85 @@
   "Observer"
  ],
  "actors": [
-  { "id": "checker_office", "role": "Checker", "unit": "Office", "substrate": "expert" },
-  { "id": "clerk_front", "role": "Clerk", "unit": "Front", "substrate": "person" },
-  { "id": "manager_office", "role": "Manager", "unit": "Office", "substrate": "person" },
-  { "id": "worker_floor", "role": "Worker", "unit": "Floor", "substrate": "expert" }
+  {
+   "id": "checker_office",
+   "role": "Checker",
+   "unit": "Office",
+   "substrate": "expert"
+  },
+  {
+   "id": "clerk_front",
+   "role": "Clerk",
+   "unit": "Front",
+   "substrate": "person"
+  },
+  {
+   "id": "manager_office",
+   "role": "Manager",
+   "unit": "Office",
+   "substrate": "person"
+  },
+  {
+   "id": "worker_floor",
+   "role": "Worker",
+   "unit": "Floor",
+   "substrate": "expert"
+  }
  ],
  "relations": [
-  { "name": "PieceReview", "from": "Worker", "to": "Checker", "kind": "checked_by" },
-  { "name": "Front:drives_demand:Floor", "from": "Front", "to": "Floor", "kind": "drives_demand" }
+  {
+   "name": "PieceReview",
+   "from": "Worker",
+   "to": "Checker",
+   "kind": "checked_by",
+   "via": "Piece"
+  },
+  {
+   "name": "Front:drives_demand:Floor",
+   "from": "Front",
+   "to": "Floor",
+   "kind": "drives_demand",
+   "via": "Order"
+  }
  ],
- "resources": ["Closing", "Finding", "Order", "Piece", "Shipment", "Signature"],
+ "resources": [
+  "Closing",
+  "Finding",
+  "Order",
+  "Piece",
+  "Shipment",
+  "Signature"
+ ],
  "capacities": [
-  { "id": "floor_capacity", "resource": "Piece", "holder": "Floor", "amount": 5 }
+  {
+   "id": "floor_capacity",
+   "resource": "Piece",
+   "holder": "Floor",
+   "amount": 5
+  }
  ],
  "duties": [
-  { "id": "fulfill_orders", "unit": "Front", "owner": "Manager", "serves": "maker_did_not_check", "watch": "order.received" }
+  {
+   "id": "fulfill_orders",
+   "unit": "Front",
+   "owner": "Manager",
+   "serves": "maker_did_not_check",
+   "watch": "order.received"
+  }
  ],
- "commitments": ["delivery_sla", "sla:check", "sla:make"],
- "evidence_rules": ["check", "close", "freight", "make", "receive", "sign"],
+ "commitments": [
+  "delivery_sla",
+  "sla:check",
+  "sla:make"
+ ],
+ "evidence_rules": [
+  "check",
+  "close",
+  "freight",
+  "make",
+  "receive",
+  "sign"
+ ],
  "conditions": [
   {
    "when": "risk = high",
@@ -326,7 +387,10 @@
   "risk = high and weight > 50 = true",
   "2nd = high",
   "the risk = high",
-  "risk == high", "risk = high and urgent", "grade = very high", "risk = \"high",
+  "risk == high",
+  "risk = high and urgent",
+  "grade = very high",
+  "risk = \"high",
   "risk-level = high"
  ],
  "cases": [
