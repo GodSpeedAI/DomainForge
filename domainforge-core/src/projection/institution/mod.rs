@@ -415,16 +415,28 @@ fn build(graph: &Graph, world_ref: &str) -> Result<(Value, Value), String> {
     };
 
     let mut steps = Vec::new();
+    let mut flow_relations = Vec::new();
     let mut other_flows = 0usize;
     for flow in &collect_flows(graph)? {
-        if !flow.annotations.contains_key("interaction") {
-            other_flows += 1;
-            continue;
+        let is_interaction = flow.annotations.contains_key("interaction");
+        if is_interaction {
+            let id = text(flow, "interaction").unwrap_or_else(|| flow.resource.clone());
+            steps.push(read_step(id, flow, &mut gaps));
         }
-        let id = text(flow, "interaction").unwrap_or_else(|| flow.resource.clone());
-        steps.push(read_step(id, flow, &mut gaps));
+        if let Some(kind) = text(flow, "relation") {
+            flow_relations.push((
+                flow.from.clone(),
+                flow.to.clone(),
+                kind,
+                flow.resource.clone(),
+                flow.resource_namespace.clone(),
+            ));
+        } else if !is_interaction {
+            other_flows += 1;
+        }
     }
     steps.sort_by(|a, b| a.id.cmp(&b.id));
+    flow_relations.sort();
 
     let role_names: BTreeSet<String> = graph
         .all_roles()
@@ -573,6 +585,256 @@ fn build(graph: &Graph, world_ref: &str) -> Result<(Value, Value), String> {
     for p in graph.all_policies() {
         declare(&p.namespace, &p.name, "policy");
     }
+    for rel in graph.all_relations() {
+        declare(rel.namespace(), rel.name(), "relation");
+    }
+
+    let all_resources = graph.all_resources();
+    named_twice(
+        "resources",
+        all_resources.iter().map(|r| r.name()),
+        &mut gaps,
+    );
+    let resource_names: BTreeSet<String> =
+        all_resources.iter().map(|r| r.name().to_string()).collect();
+    let mut resources: Vec<Value> = graph
+        .all_resources()
+        .iter()
+        .map(|r| {
+            let (semantic_ref, key) = concept(r.namespace(), r.name());
+            json!({
+                "name": r.name(),
+                "unit": r.unit().symbol(),
+                "semantic_ref": semantic_ref,
+                "declaration_key": key,
+            })
+        })
+        .collect();
+    resources.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+
+    let mut relations: Vec<Value> = Vec::new();
+    let mut declared_relations = graph.all_relations();
+    declared_relations.sort_by(|a, b| (a.namespace(), a.name()).cmp(&(b.namespace(), b.name())));
+    for rel in declared_relations {
+        let (semantic_ref, key) = concept(rel.namespace(), rel.name());
+        let from = graph
+            .get_role(rel.subject_role())
+            .map(|r| r.name().to_string())
+            .unwrap_or_else(|| {
+                gaps.add(
+                    "UNKNOWN_ROLE",
+                    rel.name(),
+                    true,
+                    format!(
+                        "Relation {} references unknown subject role {}.",
+                        rel.name(),
+                        rel.subject_role()
+                    ),
+                );
+                rel.subject_role().to_string()
+            });
+        let to = graph
+            .get_role(rel.object_role())
+            .map(|r| r.name().to_string())
+            .unwrap_or_else(|| {
+                gaps.add(
+                    "UNKNOWN_ROLE",
+                    rel.name(),
+                    true,
+                    format!(
+                        "Relation {} references unknown object role {}.",
+                        rel.name(),
+                        rel.object_role()
+                    ),
+                );
+                rel.object_role().to_string()
+            });
+        let via = rel.via_flow().and_then(|vid| {
+            graph
+                .get_resource(vid)
+                .map(|r| r.name().to_string())
+                .or_else(|| {
+                    graph
+                        .get_flow(vid)
+                        .and_then(|f| graph.get_resource(f.resource_id()))
+                        .map(|r| r.name().to_string())
+                })
+                .or_else(|| {
+                    gaps.add(
+                        "UNKNOWN_RESOURCE",
+                        rel.name(),
+                        true,
+                        format!("Relation {} names unknown resource {vid}.", rel.name()),
+                    );
+                    None
+                })
+        });
+        relations.push(json!({
+            "name": rel.name(),
+            "semantic_ref": semantic_ref,
+            "declaration_key": key,
+            "from": from,
+            "to": to,
+            "kind": rel.predicate(),
+            "via": via,
+        }));
+    }
+    for (from, to, kind, resource, ns) in &flow_relations {
+        let (semantic_ref, key) = concept(ns, resource);
+        relations.push(json!({
+            "name": format!("{from}:{kind}:{to}"),
+            "semantic_ref": semantic_ref,
+            "declaration_key": key,
+            "from": from,
+            "to": to,
+            "kind": kind,
+            "via": resource,
+        }));
+    }
+
+    let mut actors: Vec<Value> = Vec::new();
+    let mut duties: Vec<Value> = Vec::new();
+    let mut capacities: Vec<Value> = Vec::new();
+    let mut commitments: Vec<Value> = Vec::new();
+    let mut entity_instances = graph.all_entity_instances();
+    entity_instances.sort_by(|a, b| {
+        (a.entity_type(), a.namespace(), a.name()).cmp(&(b.entity_type(), b.namespace(), b.name()))
+    });
+    for inst in entity_instances {
+        let semantic_ref = format!("{}::{}", inst.namespace(), inst.name());
+        let key = format!("concept:{}", inst.id());
+        let mut obj = serde_json::Map::new();
+        let mut sorted_fields: Vec<(&String, &Value)> = inst.fields().iter().collect();
+        sorted_fields.sort_by(|a, b| a.0.cmp(b.0));
+        for (k, v) in sorted_fields {
+            obj.insert(k.clone(), v.clone());
+        }
+        // Insert generated identity metadata last so untyped instance fields cannot overwrite it.
+        obj.insert("id".into(), json!(inst.name()));
+        obj.insert("semantic_ref".into(), json!(semantic_ref));
+        obj.insert("declaration_key".into(), json!(key));
+        match inst.entity_type() {
+            "Actor" => {
+                match inst.get_field("role") {
+                    Some(val) => match val.as_str() {
+                        Some(role) if !role_names.contains(role) => {
+                            gaps.add(
+                                "UNKNOWN_ROLE",
+                                inst.name(),
+                                true,
+                                format!("Actor {} references unknown role {role}.", inst.name()),
+                            );
+                        }
+                        None => {
+                            gaps.add(
+                                "UNKNOWN_ROLE",
+                                inst.name(),
+                                true,
+                                format!(
+                                    "Actor {} has non-string role reference {val}.",
+                                    inst.name()
+                                ),
+                            );
+                        }
+                        Some(_) => {}
+                    },
+                    None => {
+                        gaps.add(
+                            "UNKNOWN_ROLE",
+                            inst.name(),
+                            true,
+                            format!("Actor {} is missing required role reference.", inst.name()),
+                        );
+                    }
+                }
+                actors.push(Value::Object(obj));
+            }
+            "StandingDuty" => {
+                match inst.get_field("owner") {
+                    Some(val) => match val.as_str() {
+                        Some(owner) if !role_names.contains(owner) => {
+                            gaps.add(
+                                "UNKNOWN_ROLE",
+                                inst.name(),
+                                true,
+                                format!(
+                                    "StandingDuty {} names unknown owner role {owner}.",
+                                    inst.name()
+                                ),
+                            );
+                        }
+                        None => {
+                            gaps.add(
+                                "UNKNOWN_ROLE",
+                                inst.name(),
+                                true,
+                                format!(
+                                    "StandingDuty {} has non-string owner reference {val}.",
+                                    inst.name()
+                                ),
+                            );
+                        }
+                        Some(_) => {}
+                    },
+                    None => {
+                        gaps.add(
+                            "UNKNOWN_ROLE",
+                            inst.name(),
+                            true,
+                            format!(
+                                "StandingDuty {} is missing required owner role reference.",
+                                inst.name()
+                            ),
+                        );
+                    }
+                }
+                duties.push(Value::Object(obj));
+            }
+            "ResourceCapacity" => {
+                match inst.get_field("resource") {
+                    Some(val) => match val.as_str() {
+                        Some(res) if !resource_names.contains(res) => {
+                            gaps.add(
+                                "UNKNOWN_RESOURCE",
+                                inst.name(),
+                                true,
+                                format!(
+                                    "ResourceCapacity {} names unknown resource {res}.",
+                                    inst.name()
+                                ),
+                            );
+                        }
+                        None => {
+                            gaps.add(
+                                "UNKNOWN_RESOURCE",
+                                inst.name(),
+                                true,
+                                format!(
+                                    "ResourceCapacity {} has non-string resource reference {val}.",
+                                    inst.name()
+                                ),
+                            );
+                        }
+                        Some(_) => {}
+                    },
+                    None => {
+                        gaps.add(
+                            "UNKNOWN_RESOURCE",
+                            inst.name(),
+                            true,
+                            format!(
+                                "ResourceCapacity {} is missing required resource reference.",
+                                inst.name()
+                            ),
+                        );
+                    }
+                }
+                capacities.push(Value::Object(obj));
+            }
+            "Commitment" => commitments.push(Value::Object(obj)),
+            _ => {}
+        }
+    }
 
     let namespace = root_namespace(graph);
     let interactions: Vec<Value> = steps
@@ -589,6 +851,33 @@ fn build(graph: &Graph, world_ref: &str) -> Result<(Value, Value), String> {
             })
         })
         .collect();
+    for s in &steps {
+        if let Some(within) = &s.within_minutes {
+            let (semantic_ref, key) = concept(&s.namespace, &s.resource);
+            commitments.push(json!({
+                "id": format!("sla:{}", s.id),
+                "interaction": s.id,
+                "role": s.performed_by,
+                "within_minutes": within,
+                "semantic_ref": semantic_ref,
+                "declaration_key": key,
+            }));
+        }
+    }
+    let evidence_rules: Vec<Value> = steps
+        .iter()
+        .filter_map(|s| {
+            let rule = s.evidence.as_ref()?;
+            let (semantic_ref, key) = concept(&s.namespace, &s.resource);
+            Some(json!({
+                "interaction": s.id,
+                "role": s.performed_by,
+                "rule": rule,
+                "semantic_ref": semantic_ref,
+                "declaration_key": key,
+            }))
+        })
+        .collect();
     let mut measures: Vec<Value> = graph
         .all_metrics()
         .iter()
@@ -603,7 +892,14 @@ fn build(graph: &Graph, world_ref: &str) -> Result<(Value, Value), String> {
             let (semantic_ref, key) = concept(ns, name);
             json!({"name": name, "semantic_ref": semantic_ref, "declaration_key": key, "roles": roles})
         }).collect::<Vec<_>>(),
+        "actors": actors,
+        "relations": relations,
         "roles": roles, "interactions": interactions, "policies": policies, "measures": measures,
+        "resources": resources,
+        "capacities": capacities,
+        "duties": duties,
+        "commitments": commitments,
+        "evidence_rules": evidence_rules,
         "gaps": gaps.0,
         "not_carried": {"flows_without_interaction": other_flows},
     });

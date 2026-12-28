@@ -1,6 +1,11 @@
 {
   "concepts": [
     {
+      "declaration_key": "concept:df5f6316-2b5a-54f5-8162-0cad232c524d",
+      "kind": "entity",
+      "semantic_ref": "conformance-organization::Actor"
+    },
+    {
       "declaration_key": "concept:d91f085c-6661-5fb4-8e54-deb1cdb138e4",
       "kind": "role",
       "semantic_ref": "conformance-organization::Checker"
@@ -14,6 +19,11 @@
       "declaration_key": "concept:aaae2c2e-fa50-5e56-8b85-bb56de1dac85",
       "kind": "resource",
       "semantic_ref": "conformance-organization::Closing"
+    },
+    {
+      "declaration_key": "concept:1fe92a23-21b1-59c2-bbba-196a37dc6c2d",
+      "kind": "entity",
+      "semantic_ref": "conformance-organization::Commitment"
     },
     {
       "declaration_key": "concept:7827c678-4cd6-545d-8839-3859c685e8f8",
@@ -56,6 +66,16 @@
       "semantic_ref": "conformance-organization::Piece"
     },
     {
+      "declaration_key": "concept:f9a65b5f-6bde-5dc2-8184-e895c6792a28",
+      "kind": "relation",
+      "semantic_ref": "conformance-organization::PieceReview"
+    },
+    {
+      "declaration_key": "concept:90ab9cf0-c5c2-5b60-885e-a1a2da869b2b",
+      "kind": "entity",
+      "semantic_ref": "conformance-organization::ResourceCapacity"
+    },
+    {
       "declaration_key": "concept:d45dbd95-6810-57d3-9aaf-8a92a055a569",
       "kind": "entity",
       "semantic_ref": "conformance-organization::SeparationCheck"
@@ -69,6 +89,11 @@
       "declaration_key": "concept:f512c78b-efd1-51a7-a041-e9329e68aad6",
       "kind": "resource",
       "semantic_ref": "conformance-organization::Signature"
+    },
+    {
+      "declaration_key": "concept:ca11f82a-e5f4-59de-9c4d-0934b53f48e9",
+      "kind": "entity",
+      "semantic_ref": "conformance-organization::StandingDuty"
     },
     {
       "declaration_key": "concept:6a9c001c-41b7-5f68-8c4f-d6b2821bd4f3",
@@ -139,5 +164,5 @@
     }
   ],
   "schema_version": "domainforge-event-map/v1",
-  "world_ref": "world:conformance-organization@sha256:5c8b8429f2a44cbc2e0922e26d5dd89b2232903bf89b5e7e011e20b119351eda"
+  "world_ref": "world:conformance-organization@sha256:8ada913434a8cfdf0c473acb9fdfb6490ef86a0eb7d1aeb0e7a7eb39a1ac9a5f"
 }
