@@ -5,6 +5,10 @@
 entity "Front"
 entity "Floor"
 entity "Office"
+entity "Actor"
+entity "StandingDuty"
+entity "ResourceCapacity"
+entity "Commitment"
 
 role "Clerk"
 role "Worker"
@@ -28,6 +32,7 @@ flow "Order"
     @interaction "receive"
     @performed_by "Clerk"
     @kind "intake"
+    @evidence "Order intake record with lot identifier"
     @basis "declared"
     @source ["GUIDE#1"]
     from "Front" to "Floor"
@@ -38,6 +43,8 @@ flow "Piece"
     @performed_by "Worker"
     @kind "work"
     @after ["receive"]
+    @within_minutes 60
+    @evidence "Completed piece build artifact"
     @basis "declared"
     @source ["GUIDE#2"]
     from "Floor" to "Office"
@@ -49,6 +56,8 @@ flow "Finding"
     @kind "review"
     @after ["make"]
     @reviews "make"
+    @within_minutes 30
+    @evidence "Independent verification finding against piece build artifact"
     @basis "declared"
     @source ["GUIDE#3"]
     from "Office" to "Office"
@@ -61,6 +70,7 @@ flow "Signature"
     @after ["check"]
     @when "risk = high"
     @requires "person"
+    @evidence "Signed human authorization for high-risk settlement"
     @basis "declared"
     @source ["GUIDE#4"]
     from "Office" to "Office"
@@ -72,6 +82,7 @@ flow "Shipment"
     @kind "work"
     @after ["check"]
     @when "weight > 50"
+    @evidence "Heavy freight dispatch manifest"
     @basis "declared"
     @source ["GUIDE#5"]
     from "Front" to "Front"
@@ -82,10 +93,68 @@ flow "Closing"
     @performed_by "Manager"
     @kind "settlement"
     @after ["check"]
+    @evidence "Settlement receipt referencing independent check"
     @basis "declared"
     @source ["GUIDE#6"]
     from "Office" to "Front"
     quantity 1
+
+flow "Order"
+    @relation "drives_demand"
+    from "Front" to "Floor"
+    quantity 1
+
+Relation "PieceReview"
+    subject: "Worker"
+    predicate: "checked_by"
+    object: "Checker"
+    via: flow "Piece"
+
+instance clerk_front of "Actor" {
+    role: "Clerk",
+    unit: "Front",
+    substrate: "person"
+}
+
+instance worker_floor of "Actor" {
+    role: "Worker",
+    unit: "Floor",
+    substrate: "expert"
+}
+
+instance checker_office of "Actor" {
+    role: "Checker",
+    unit: "Office",
+    substrate: "expert"
+}
+
+instance manager_office of "Actor" {
+    role: "Manager",
+    unit: "Office",
+    substrate: "person"
+}
+
+instance fulfill_orders of "StandingDuty" {
+    unit: "Front",
+    owner: "Manager",
+    serves: "maker_did_not_check",
+    watch: "order.received",
+    max_open: 2,
+    max_per_day: 20
+}
+
+instance floor_capacity of "ResourceCapacity" {
+    resource: "Piece",
+    holder: "Floor",
+    amount: 5,
+    unit: "units"
+}
+
+instance delivery_sla of "Commitment" {
+    interaction: "close",
+    owner: "Manager",
+    obligation: "Every received order closes after independent check"
+}
 
 policy maker_did_not_check per Constraint Prohibition priority 9
     @rationale "GUIDE 3: whoever makes a piece does not check it"

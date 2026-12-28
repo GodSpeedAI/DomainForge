@@ -3,7 +3,7 @@
  "about": "What every component must read out of organization.sea. Written by hand from the text, never generated.",
  "world": {
   "namespace": "conformance-organization",
-  "world_ref": "world:conformance-organization@sha256:5c8b8429f2a44cbc2e0922e26d5dd89b2232903bf89b5e7e011e20b119351eda"
+  "world_ref": "world:conformance-organization@sha256:8ada913434a8cfdf0c473acb9fdfb6490ef86a0eb7d1aeb0e7a7eb39a1ac9a5f"
  },
  "steps": [
   {
@@ -80,6 +80,25 @@
  "roles_without_work": [
   "Observer"
  ],
+ "actors": [
+  { "id": "checker_office", "role": "Checker", "unit": "Office", "substrate": "expert" },
+  { "id": "clerk_front", "role": "Clerk", "unit": "Front", "substrate": "person" },
+  { "id": "manager_office", "role": "Manager", "unit": "Office", "substrate": "person" },
+  { "id": "worker_floor", "role": "Worker", "unit": "Floor", "substrate": "expert" }
+ ],
+ "relations": [
+  { "name": "PieceReview", "from": "Worker", "to": "Checker", "kind": "checked_by" },
+  { "name": "Front:drives_demand:Floor", "from": "Front", "to": "Floor", "kind": "drives_demand" }
+ ],
+ "resources": ["Closing", "Finding", "Order", "Piece", "Shipment", "Signature"],
+ "capacities": [
+  { "id": "floor_capacity", "resource": "Piece", "holder": "Floor", "amount": 5 }
+ ],
+ "duties": [
+  { "id": "fulfill_orders", "unit": "Front", "owner": "Manager", "serves": "maker_did_not_check", "watch": "order.received" }
+ ],
+ "commitments": ["delivery_sla", "sla:check", "sla:make"],
+ "evidence_rules": ["check", "close", "freight", "make", "receive", "sign"],
  "conditions": [
   {
    "when": "risk = high",

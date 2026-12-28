@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// The same value stands in every repository's test.
-const PIN: &str = "9c6ee8b0c2ebfaa7e35358f7365b99d271d15391e5317475aaa9215a3d41aeb0";
+const PIN: &str = "8ea0857f9f59899201f3f51a137297addbec58ac125176edc5b9cc132fdd8d33";
 
 fn home() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/institution/conformance")
@@ -153,6 +153,105 @@ fn the_projection_says_what_a_person_reads_in_the_text() {
         assert_eq!(found["semantic_ref"], row["semantic_ref"]);
         assert_eq!(found["declaration_key"], row["declaration_key"]);
     }
+
+    // TWIN-1 + CONF-2: verify all 12 organizational kinds (actors, relations, roles, teams/units,
+    // duties, commitments, authority, resources, capacities, dependencies, processes, evidence rules)
+    // come from the checked .sea model.
+    for actor in readings["actors"].as_array().unwrap() {
+        let found = named(&made["actors"], "id", &actor["id"]);
+        assert_eq!(found["role"], actor["role"]);
+        assert_eq!(found["unit"], actor["unit"]);
+        assert_eq!(found["substrate"], actor["substrate"]);
+    }
+    for rel in readings["relations"].as_array().unwrap() {
+        let found = named(&made["relations"], "name", &rel["name"]);
+        assert_eq!(found["from"], rel["from"]);
+        assert_eq!(found["to"], rel["to"]);
+        assert_eq!(found["kind"], rel["kind"]);
+    }
+    let projected_resources: Vec<&str> = made["resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["name"].as_str().unwrap())
+        .collect();
+    let expected_resources: Vec<&str> = readings["resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r.as_str().unwrap())
+        .collect();
+    assert_eq!(projected_resources, expected_resources);
+    for cap in readings["capacities"].as_array().unwrap() {
+        let found = named(&made["capacities"], "id", &cap["id"]);
+        assert_eq!(found["resource"], cap["resource"]);
+        assert_eq!(found["holder"], cap["holder"]);
+        assert_eq!(found["amount"].as_f64(), cap["amount"].as_f64());
+    }
+    for duty in readings["duties"].as_array().unwrap() {
+        let found = named(&made["duties"], "id", &duty["id"]);
+        assert_eq!(found["unit"], duty["unit"]);
+        assert_eq!(found["owner"], duty["owner"]);
+        assert_eq!(found["serves"], duty["serves"]);
+        assert_eq!(found["watch"], duty["watch"]);
+    }
+    let projected_commitments: Vec<&str> = made["commitments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_str().unwrap())
+        .collect();
+    let expected_commitments: Vec<&str> = readings["commitments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c.as_str().unwrap())
+        .collect();
+    assert_eq!(projected_commitments, expected_commitments);
+    let projected_evidence: Vec<&str> = made["evidence_rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["interaction"].as_str().unwrap())
+        .collect();
+    let expected_evidence: Vec<&str> = readings["evidence_rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e.as_str().unwrap())
+        .collect();
+    assert_eq!(projected_evidence, expected_evidence);
+    for i in made["interactions"].as_array().unwrap() {
+        assert!(
+            i["evidence"].as_str().is_some_and(|s| !s.trim().is_empty()),
+            "every interaction carries a non-null evidence rule: {i}"
+        );
+    }
+}
+
+#[test]
+fn an_invalid_sea_model_is_refused_by_institution_projection() {
+    let dir = tempfile::tempdir().unwrap();
+    let bad = dir.path().join("broken.sea");
+    std::fs::write(
+        &bad,
+        "@namespace \"broken\"\nentity \"Broken\" {\n  not valid syntax !!\n",
+    )
+    .unwrap();
+    let out = dir.path().join("out");
+    let run = Command::new(env!("CARGO_BIN_EXE_domainforge"))
+        .args(["project", "--format", "institution", "--world-name"])
+        .args([Path::new("broken"), bad.as_path(), out.as_path()])
+        .output()
+        .unwrap();
+    assert!(
+        !run.status.success(),
+        "invalid .sea source must be refused with non-zero exit"
+    );
+    assert!(
+        !out.join("institution.json").exists(),
+        "invalid .sea source must not emit institution.json"
+    );
 }
 
 #[test]
