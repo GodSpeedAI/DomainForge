@@ -589,11 +589,14 @@ fn build(graph: &Graph, world_ref: &str) -> Result<(Value, Value), String> {
         declare(rel.namespace(), rel.name(), "relation");
     }
 
-    let resource_names: BTreeSet<String> = graph
-        .all_resources()
-        .iter()
-        .map(|r| r.name().to_string())
-        .collect();
+    let all_resources = graph.all_resources();
+    named_twice(
+        "resources",
+        all_resources.iter().map(|r| r.name()),
+        &mut gaps,
+    );
+    let resource_names: BTreeSet<String> =
+        all_resources.iter().map(|r| r.name().to_string()).collect();
     let mut resources: Vec<Value> = graph
         .all_resources()
         .iter()
@@ -617,11 +620,35 @@ fn build(graph: &Graph, world_ref: &str) -> Result<(Value, Value), String> {
         let from = graph
             .get_role(rel.subject_role())
             .map(|r| r.name().to_string())
-            .unwrap_or_else(|| rel.subject_role().to_string());
+            .unwrap_or_else(|| {
+                gaps.add(
+                    "UNKNOWN_ROLE",
+                    rel.name(),
+                    true,
+                    format!(
+                        "Relation {} references unknown subject role {}.",
+                        rel.name(),
+                        rel.subject_role()
+                    ),
+                );
+                rel.subject_role().to_string()
+            });
         let to = graph
             .get_role(rel.object_role())
             .map(|r| r.name().to_string())
-            .unwrap_or_else(|| rel.object_role().to_string());
+            .unwrap_or_else(|| {
+                gaps.add(
+                    "UNKNOWN_ROLE",
+                    rel.name(),
+                    true,
+                    format!(
+                        "Relation {} references unknown object role {}.",
+                        rel.name(),
+                        rel.object_role()
+                    ),
+                );
+                rel.object_role().to_string()
+            });
         let via = rel.via_flow().and_then(|vid| {
             graph
                 .get_resource(vid)
@@ -631,6 +658,15 @@ fn build(graph: &Graph, world_ref: &str) -> Result<(Value, Value), String> {
                         .get_flow(vid)
                         .and_then(|f| graph.get_resource(f.resource_id()))
                         .map(|r| r.name().to_string())
+                })
+                .or_else(|| {
+                    gaps.add(
+                        "UNKNOWN_RESOURCE",
+                        rel.name(),
+                        true,
+                        format!("Relation {} names unknown resource {vid}.", rel.name()),
+                    );
+                    None
                 })
         });
         relations.push(json!({
@@ -679,8 +715,8 @@ fn build(graph: &Graph, world_ref: &str) -> Result<(Value, Value), String> {
         obj.insert("declaration_key".into(), json!(key));
         match inst.entity_type() {
             "Actor" => {
-                if let Some(val) = inst.get_field("role") {
-                    match val.as_str() {
+                match inst.get_field("role") {
+                    Some(val) => match val.as_str() {
                         Some(role) if !role_names.contains(role) => {
                             gaps.add(
                                 "UNKNOWN_ROLE",
@@ -701,13 +737,21 @@ fn build(graph: &Graph, world_ref: &str) -> Result<(Value, Value), String> {
                             );
                         }
                         Some(_) => {}
+                    },
+                    None => {
+                        gaps.add(
+                            "UNKNOWN_ROLE",
+                            inst.name(),
+                            true,
+                            format!("Actor {} is missing required role reference.", inst.name()),
+                        );
                     }
                 }
                 actors.push(Value::Object(obj));
             }
             "StandingDuty" => {
-                if let Some(val) = inst.get_field("owner") {
-                    match val.as_str() {
+                match inst.get_field("owner") {
+                    Some(val) => match val.as_str() {
                         Some(owner) if !role_names.contains(owner) => {
                             gaps.add(
                                 "UNKNOWN_ROLE",
@@ -731,13 +775,24 @@ fn build(graph: &Graph, world_ref: &str) -> Result<(Value, Value), String> {
                             );
                         }
                         Some(_) => {}
+                    },
+                    None => {
+                        gaps.add(
+                            "UNKNOWN_ROLE",
+                            inst.name(),
+                            true,
+                            format!(
+                                "StandingDuty {} is missing required owner role reference.",
+                                inst.name()
+                            ),
+                        );
                     }
                 }
                 duties.push(Value::Object(obj));
             }
             "ResourceCapacity" => {
-                if let Some(val) = inst.get_field("resource") {
-                    match val.as_str() {
+                match inst.get_field("resource") {
+                    Some(val) => match val.as_str() {
                         Some(res) if !resource_names.contains(res) => {
                             gaps.add(
                                 "UNKNOWN_RESOURCE",
@@ -761,6 +816,17 @@ fn build(graph: &Graph, world_ref: &str) -> Result<(Value, Value), String> {
                             );
                         }
                         Some(_) => {}
+                    },
+                    None => {
+                        gaps.add(
+                            "UNKNOWN_RESOURCE",
+                            inst.name(),
+                            true,
+                            format!(
+                                "ResourceCapacity {} is missing required resource reference.",
+                                inst.name()
+                            ),
+                        );
                     }
                 }
                 capacities.push(Value::Object(obj));

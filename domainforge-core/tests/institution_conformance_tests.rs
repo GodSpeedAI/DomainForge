@@ -388,4 +388,101 @@ flow "Part"
     let mem = project_institution_in_memory(&g, "world:cross@sha256:0").unwrap();
     let cross: Value = serde_json::from_str(&mem["institution.json"]).unwrap();
     assert_eq!(cross["relations"][0]["semantic_ref"], json!("shared::Part"));
+
+    // 4. Missing role/owner/resource fields, duplicate resource names across namespaces, and dangling RelationType refs emit blocking gaps.
+    let missing_dir = tempfile::tempdir().unwrap();
+    let missing_sea = missing_dir.path().join("missing_refs.sea");
+    std::fs::write(
+        &missing_sea,
+        r#"@namespace "miss"
+entity "Actor"
+entity "StandingDuty"
+entity "ResourceCapacity"
+instance no_role of "Actor" {
+  unit: "Front"
+}
+instance no_owner of "StandingDuty" {
+  unit: "Front"
+}
+instance no_resource of "ResourceCapacity" {
+  amount: 3
+}
+"#,
+    )
+    .unwrap();
+    let missing_out = missing_dir.path().join("out");
+    let run_miss = Command::new(env!("CARGO_BIN_EXE_domainforge"))
+        .args(["project", "--format", "institution", "--world-name"])
+        .args([
+            Path::new("missing-refs"),
+            missing_sea.as_path(),
+            missing_out.as_path(),
+        ])
+        .output()
+        .unwrap();
+    assert!(run_miss.status.success(), "{run_miss:?}");
+    let miss_json: Value = serde_json::from_str(
+        &std::fs::read_to_string(missing_out.join("institution.json")).unwrap(),
+    )
+    .unwrap();
+    let miss_gaps = miss_json["gaps"].as_array().unwrap();
+    assert!(miss_gaps
+        .iter()
+        .any(|g| g["blocks"] == true && g["element"] == "no_role"));
+    assert!(miss_gaps
+        .iter()
+        .any(|g| g["blocks"] == true && g["element"] == "no_owner"));
+    assert!(miss_gaps
+        .iter()
+        .any(|g| g["blocks"] == true && g["element"] == "no_resource"));
+
+    let mut dup_g = Graph::new();
+    let part_a = Resource::new_with_namespace(
+        "Part",
+        Unit::new(
+            "units",
+            "units",
+            Dimension::Count,
+            rust_decimal::Decimal::ONE,
+            "units",
+        ),
+        "ns_a",
+    );
+    let part_b = Resource::new_with_namespace(
+        "Part",
+        Unit::new(
+            "units",
+            "units",
+            Dimension::Count,
+            rust_decimal::Decimal::ONE,
+            "units",
+        ),
+        "ns_b",
+    );
+    dup_g.add_resource(part_a).unwrap();
+    dup_g.add_resource(part_b).unwrap();
+    let bad_role_a = domainforge_core::concept_id::ConceptId::from_concept("ns_a", "GhostA");
+    let bad_role_b = domainforge_core::concept_id::ConceptId::from_concept("ns_a", "GhostB");
+    let bad_via = domainforge_core::concept_id::ConceptId::from_concept("ns_a", "GhostResource");
+    let dangling_rel = domainforge_core::primitives::RelationType::new(
+        "DanglingRel",
+        "ns_a",
+        bad_role_a,
+        "uses",
+        bad_role_b,
+        Some(bad_via),
+    );
+    dup_g.add_relation_type(dangling_rel).unwrap();
+    let dup_mem = project_institution_in_memory(&dup_g, "world:dup@sha256:0").unwrap();
+    let dup_json: Value = serde_json::from_str(&dup_mem["institution.json"]).unwrap();
+    let dup_gaps = dup_json["gaps"].as_array().unwrap();
+    assert!(dup_gaps
+        .iter()
+        .any(|g| g["blocks"] == true && g["code"] == "NAME_TWICE" && g["element"] == "Part"));
+    assert!(dup_gaps.iter().any(|g| g["blocks"] == true
+        && g["code"] == "UNKNOWN_ROLE"
+        && g["element"] == "DanglingRel"));
+    assert!(dup_gaps.iter().any(|g| g["blocks"] == true
+        && g["code"] == "UNKNOWN_RESOURCE"
+        && g["element"] == "DanglingRel"));
 }
