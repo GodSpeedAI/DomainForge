@@ -692,6 +692,11 @@ fn build(graph: &Graph, world_ref: &str) -> Result<(Value, Value), String> {
         }));
     }
 
+    let mut step_id_counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for s in &steps {
+        *step_id_counts.entry(s.id.as_str()).or_insert(0) += 1;
+    }
+
     let mut actors: Vec<Value> = Vec::new();
     let mut duties: Vec<Value> = Vec::new();
     let mut capacities: Vec<Value> = Vec::new();
@@ -831,7 +836,109 @@ fn build(graph: &Graph, world_ref: &str) -> Result<(Value, Value), String> {
                 }
                 capacities.push(Value::Object(obj));
             }
-            "Commitment" => commitments.push(Value::Object(obj)),
+            "Commitment" => {
+                match inst.get_field("owner") {
+                    Some(val) => match val.as_str() {
+                        Some(owner) if owner.trim().is_empty() || !role_names.contains(owner) => {
+                            gaps.add(
+                                "UNKNOWN_ROLE",
+                                inst.name(),
+                                true,
+                                format!(
+                                    "Commitment {} names unknown owner role {owner}.",
+                                    inst.name()
+                                ),
+                            );
+                        }
+                        None => {
+                            gaps.add(
+                                "UNKNOWN_ROLE",
+                                inst.name(),
+                                true,
+                                format!(
+                                    "Commitment {} has non-string owner reference {val}.",
+                                    inst.name()
+                                ),
+                            );
+                        }
+                        Some(_) => {}
+                    },
+                    None => {
+                        gaps.add(
+                            "UNKNOWN_ROLE",
+                            inst.name(),
+                            true,
+                            format!(
+                                "Commitment {} is missing required owner role reference.",
+                                inst.name()
+                            ),
+                        );
+                    }
+                }
+                match inst.get_field("interaction") {
+                    Some(val) => match val.as_str() {
+                        Some(inter) if inter.trim().is_empty() => {
+                            gaps.add(
+                                "UNKNOWN_INTERACTION",
+                                inst.name(),
+                                true,
+                                format!(
+                                    "Commitment {} has empty interaction reference.",
+                                    inst.name()
+                                ),
+                            );
+                        }
+                        Some(inter) => match step_id_counts.get(inter).copied().unwrap_or(0) {
+                            0 => {
+                                gaps.add(
+                                    "UNKNOWN_INTERACTION",
+                                    inst.name(),
+                                    true,
+                                    format!(
+                                        "Commitment {} names unknown interaction {inter}.",
+                                        inst.name()
+                                    ),
+                                );
+                            }
+                            1 => {}
+                            n => {
+                                gaps.add(
+                                    "AMBIGUOUS_INTERACTION",
+                                    inst.name(),
+                                    true,
+                                    format!(
+                                        "Commitment {} references ambiguous interaction {inter} matching {n} steps.",
+                                        inst.name()
+                                    ),
+                                );
+                            }
+                        },
+                        None => {
+                            gaps.add(
+                                "UNKNOWN_INTERACTION",
+                                inst.name(),
+                                true,
+                                format!(
+                                    "Commitment {} has non-string interaction reference {val}.",
+                                    inst.name()
+                                ),
+                            );
+                        }
+                    },
+                    None => {
+                        gaps.add(
+                            "UNKNOWN_INTERACTION",
+                            inst.name(),
+                            true,
+                            format!(
+                                "Commitment {} is missing required interaction reference.",
+                                inst.name()
+                            ),
+                        );
+                    }
+                }
+                commitments.push(Value::Object(obj));
+            }
             _ => {}
         }
     }
