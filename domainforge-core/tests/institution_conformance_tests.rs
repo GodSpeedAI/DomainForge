@@ -486,3 +486,152 @@ instance no_resource of "ResourceCapacity" {
         && g["code"] == "UNKNOWN_RESOURCE"
         && g["element"] == "DanglingRel"));
 }
+
+#[test]
+fn commitment_instances_validate_owner_and_interaction_references() {
+    use domainforge_core::graph::Graph;
+    use domainforge_core::primitives::{Entity, Flow, Instance, Resource, Role};
+    use domainforge_core::projection::institution::project_institution_in_memory;
+    use domainforge_core::units::{Dimension, Unit};
+
+    // Valid conformance fixture has zero blocking gaps on commitments.
+    let valid = read("institution.json");
+    let valid_gaps = valid["gaps"].as_array().unwrap();
+    assert!(
+        !valid_gaps.iter().any(|g| g["blocks"] == true
+            && matches!(
+                g["code"].as_str(),
+                Some("UNKNOWN_INTERACTION" | "AMBIGUOUS_INTERACTION" | "UNKNOWN_ROLE")
+            )),
+        "valid organization.sea must have no blocking commitment gaps: {valid_gaps:?}"
+    );
+
+    // Negative CLI cases: unknown, missing, and non-string interaction/owner references.
+    let dir = tempfile::tempdir().unwrap();
+    let bad_sea = dir.path().join("bad_commitments.sea");
+    std::fs::write(
+        &bad_sea,
+        r#"@namespace "badc"
+entity "Commitment"
+entity "Bench"
+resource "Piece"
+role "Manager"
+flow "Piece"
+  @interaction "close"
+  @performed_by "Manager"
+  @kind "settlement"
+  from "Bench" to "Bench"
+  quantity 1
+
+instance bad_interaction of "Commitment" {
+  interaction: "renamed_step",
+  owner: "Manager"
+}
+instance missing_interaction of "Commitment" {
+  owner: "Manager"
+}
+instance non_string_interaction of "Commitment" {
+  interaction: 42,
+  owner: "Manager"
+}
+instance bad_owner of "Commitment" {
+  interaction: "close",
+  owner: "GhostRole"
+}
+instance missing_owner of "Commitment" {
+  interaction: "close"
+}
+instance non_string_owner of "Commitment" {
+  interaction: "close",
+  owner: 99
+}
+"#,
+    )
+    .unwrap();
+    let out = dir.path().join("out");
+    let run = Command::new(env!("CARGO_BIN_EXE_domainforge"))
+        .args(["project", "--format", "institution", "--world-name"])
+        .args([
+            Path::new("bad-commitments"),
+            bad_sea.as_path(),
+            out.as_path(),
+        ])
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{run:?}");
+    let doc: Value =
+        serde_json::from_str(&std::fs::read_to_string(out.join("institution.json")).unwrap())
+            .unwrap();
+    let gaps = doc["gaps"].as_array().unwrap();
+    for elem in [
+        "bad_interaction",
+        "missing_interaction",
+        "non_string_interaction",
+    ] {
+        assert!(
+            gaps.iter().any(|g| g["blocks"] == true
+                && g["code"] == "UNKNOWN_INTERACTION"
+                && g["element"] == elem),
+            "expected blocking UNKNOWN_INTERACTION gap for {elem}, got: {gaps:?}"
+        );
+    }
+    for elem in ["bad_owner", "missing_owner", "non_string_owner"] {
+        assert!(
+            gaps.iter().any(|g| g["blocks"] == true
+                && g["code"] == "UNKNOWN_ROLE"
+                && g["element"] == elem),
+            "expected blocking UNKNOWN_ROLE gap for {elem}, got: {gaps:?}"
+        );
+    }
+
+    // Ambiguous interaction ID matching two projected steps across namespaces.
+    let mut g = Graph::new();
+    let ent_a = Entity::new_with_namespace("BenchA", "ns_a");
+    let ent_b = Entity::new_with_namespace("BenchB", "ns_b");
+    let comm_ent = Entity::new_with_namespace("Commitment", "ns_a");
+    let role = Role::new_with_namespace("Manager", "ns_a");
+    let res = Resource::new_with_namespace(
+        "Piece",
+        Unit::new(
+            "units",
+            "Units",
+            Dimension::Count,
+            rust_decimal::Decimal::ONE,
+            "units",
+        ),
+        "ns_a",
+    );
+    let (a_id, b_id, res_id) = (ent_a.id().clone(), ent_b.id().clone(), res.id().clone());
+    g.add_entity(ent_a).unwrap();
+    g.add_entity(ent_b).unwrap();
+    g.add_entity(comm_ent).unwrap();
+    g.add_role(role).unwrap();
+    g.add_resource(res).unwrap();
+    for (ns, ent_id) in [("ns_a", a_id), ("ns_b", b_id)] {
+        let mut f = Flow::new_with_namespace(
+            res_id.clone(),
+            ent_id.clone(),
+            ent_id,
+            rust_decimal::Decimal::ONE,
+            ns,
+        );
+        f.set_attribute("interaction", json!("close"));
+        f.set_attribute("performed_by", json!("Manager"));
+        f.set_attribute("kind", json!("settlement"));
+        g.add_flow(f).unwrap();
+    }
+    let mut ambig = Instance::new_with_namespace("ambig_sla", "Commitment", "ns_a");
+    ambig.set_field("interaction", json!("close"));
+    ambig.set_field("owner", json!("Manager"));
+    g.add_entity_instance(ambig).unwrap();
+
+    let mem = project_institution_in_memory(&g, "world:ambig@sha256:0").unwrap();
+    let ambig_doc: Value = serde_json::from_str(&mem["institution.json"]).unwrap();
+    let ambig_gaps = ambig_doc["gaps"].as_array().unwrap();
+    assert!(
+        ambig_gaps.iter().any(|g| g["blocks"] == true
+            && g["code"] == "AMBIGUOUS_INTERACTION"
+            && g["element"] == "ambig_sla"),
+        "expected blocking AMBIGUOUS_INTERACTION gap for ambig_sla, got: {ambig_gaps:?}"
+    );
+}
