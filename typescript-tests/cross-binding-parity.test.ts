@@ -18,7 +18,7 @@ import { Graph } from '../index';
  * serialization intentionally changes, regenerate all four in lockstep.
  */
 const CONTRACT_GOLDEN_SHA256 =
-    'sha256:e5f40d0bb5e8578c30188d15c120afcc2a2a051736a770394bea9bf28cf3e20d';
+    'sha256:2f5b948d011bc7e27b3271e931944fb0d0978c078c47a865ea1405cdf3736f6c';
 
 describe('cross-binding byte parity (ADR-013 M0 gate finding 2)', () => {
     const fixtureRoot = join(__dirname, '..', 'fixtures', 'application_generation', 'flagship');
