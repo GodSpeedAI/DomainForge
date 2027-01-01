@@ -142,7 +142,7 @@ Validate in strict mode with signature required:
 domainforge pack validate \
   --pack packs/acme-logistics-1.1.0.json \
   --mode strict \
-  --require-signature \
+  --require-signature --trusted-key keys/acme-public.pem \
   --expected-hash sha256:abc123... \
   models/**/*.sea
 ```
@@ -243,7 +243,7 @@ domainforge pack sign "packs/current-unsigned.json" \
 domainforge pack validate \
   --pack "packs/current.json" \
   --mode strict \
-  --require-signature \
+  --require-signature --trusted-key keys/acme-public.pem \
   --expected-hash "$EXPECTED_HASH" \
   models/**/*.sea
 ```

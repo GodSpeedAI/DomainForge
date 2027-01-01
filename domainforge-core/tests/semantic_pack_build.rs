@@ -283,6 +283,7 @@ fn unsigned_fixture_bypass_is_cli_only_and_audited() {
         deprecated_policy: DeprecatedPolicy::Warn,
         require_signed_pack: true,
         allow_unsigned_test_fixtures: true,
+        trusted_public_keys: vec![],
     };
 
     let result = validate_graph_with_pack(&pack, "test://fixture", &options);

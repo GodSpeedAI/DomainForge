@@ -1,3 +1,9 @@
+# Current State: pack signatures need host-trusted keys (2026-12-31, branch fix/pack-trusted-keys)
+
+- [x] `require_signed_pack` / `--require-signature` verify the signature over the recomputed content hash against `ValidationOptions.trusted_public_keys` / `--trusted-key`. The pack's `signature_state` is ignored. Breaking.
+- [x] Rust semantic-pack and CLI tests, Python `test_semantic_pack.py` (71), TypeScript `semantic-pack.test.ts` (56), clippy all-features pass. WASM tests not run.
+- [ ] `resolve_concept`, `validate_semantic_pack`, `merge_packs` and `diff_packs` do not require signatures.
+
 # Current State: curve25519-dalek advisory (2026-11-30)
 
 - [x] Updated ed25519-dalek to 3.0.0 and the lockfile to curve25519-dalek 5.1.0 for RUSTSEC-2026-0620. The existing signing feature and PEM API remain in use.

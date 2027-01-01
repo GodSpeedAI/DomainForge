@@ -28,4 +28,7 @@ pub use schema::{
 };
 #[cfg(feature = "signing")]
 pub use signing::{derive_signer_id, sign_pack, verify_pack_signature, SignOutput};
-pub use validator::{validate_graph_with_pack, validate_semantic_pack, validate_term};
+pub use validator::{
+    validate_graph_with_pack, validate_semantic_pack, validate_term, verify_trusted_signature,
+    SignatureFailure,
+};

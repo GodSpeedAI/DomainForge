@@ -124,14 +124,16 @@ domainforge pack verify packs/acme-logistics-1.1.0-signed.json \
 | 3    | Pack is unsigned (no signature present).|
 | 4    | Signature is invalid or has been tampered with. |
 
-The `domainforge pack validate` command uses these same codes when `--require-signature` is set:
+The `domainforge pack validate` command uses these same codes when `--require-signature` is set.
+
+Trust comes only from the host. Pass each trusted public key with `--trusted-key <pem>` (repeatable). The signature is verified over the recomputed content hash; the pack's `signature_state` and `signed_by` are ignored. With no trusted key, or in a build without the `signing` feature, the check fails.
 
 ```bash
 # Exit 3 if unsigned
-domainforge pack validate --pack packs/unsigned.json --require-signature models/*.sea
+domainforge pack validate --pack packs/unsigned.json --require-signature --trusted-key keys/acme-public.pem models/*.sea
 
 # Exit 4 if signature is invalid
-domainforge pack validate --pack packs/tampered.json --require-signature models/*.sea
+domainforge pack validate --pack packs/tampered.json --require-signature --trusted-key keys/acme-public.pem models/*.sea
 ```
 
 ## LSP Behavior
@@ -151,14 +153,14 @@ In practice, unsigned packs are common during development. Teams should sign pac
 When `--mode strict --require-signature` is set:
 
 - Unsigned packs cause the validation to fail with exit code 3.
-- Invalid signatures cause the validation to fail with exit code 4.
+- Signatures that no `--trusted-key` verifies cause the validation to fail with exit code 4.
 - The `--expected-hash` flag provides additional tamper protection by pinning the expected content hash.
 
 ```bash
 domainforge pack validate \
   --pack packs/acme-logistics-1.1.0-signed.json \
   --mode strict \
-  --require-signature \
+  --require-signature --trusted-key keys/acme-public.pem \
   --expected-hash sha256:abc123def456... \
   models/**/*.sea
 ```
@@ -208,7 +210,7 @@ echo "PACK_HASH=$EXPECTED_HASH" >> ci.env
 # Later, in CI:
 domainforge pack validate \
   --pack packs/acme-logistics-1.1.0-signed.json \
-  --require-signature \
+  --require-signature --trusted-key keys/acme-public.pem \
   --expected-hash "$PACK_HASH" \
   models/**/*.sea
 ```

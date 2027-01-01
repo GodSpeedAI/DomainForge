@@ -25,7 +25,7 @@ alias/concept resolution, review-manifest coverage, and signature verification.
 
 ## Invariants
 - `[validator.rs:CURRENT_SCHEMA_VERSION]` — a pack whose `schema_version` is not `"0.3"` produces a `SemanticDiagnosticCode::PackSchemaMismatch` error diagnostic.
-- `[validator.rs:validate_graph_with_pack]` — with `options.require_signed_pack`, an unsigned pack blocks validation (`SemanticValidationStatus::Blocked` with `PackUnsigned`) unless `options.allow_unsigned_test_fixtures` is set.
+- `[validator.rs:validate_graph_with_pack]` — with `options.require_signed_pack`, validation is `Blocked` (`PackUnsigned` or `PackSignatureInvalid`) unless `verify_trusted_signature` passes against `options.trusted_public_keys`, or `options.allow_unsigned_test_fixtures` is set. The pack's own `signature_state` is never trusted.
 - `[canonical_json.rs:canonical_json]` — canonical JSON is UTF-8 with recursively sorted object keys and no whitespace; `sort_pack_for_canonicalization` must be applied before hashing so collection order cannot change the digest.
 - `[canonical_json.rs:compute_pack_content_hash]` — the content hash excludes signature and build-variant metadata (`created_at`, `review_manifest_hash`, `trust.signed_by`, `trust.signature_alg`, `trust.signature`, and `signature_state` is reset to `Unsigned`), so signing a pack does not change its content hash.
 - `[canonical_json.rs:compute_pack_content_hash]` / `[canonical_json.rs:compute_meaning_fingerprint]` / `[canonical_json.rs:compute_definition_hash]` — content hash, meaning fingerprint, and per-definition hash are distinct digests over distinct projections of the pack; they are not interchangeable.
