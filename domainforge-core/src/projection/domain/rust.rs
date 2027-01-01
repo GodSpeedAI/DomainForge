@@ -4,7 +4,7 @@
 //! This renderer never touches [`crate::graph::Graph`].
 
 use crate::graph::Graph;
-use crate::projection::domain::ir::DomainIr;
+use crate::projection::domain::ir::{DomainIr, Syntax};
 use crate::projection::sink::ArtifactSink;
 use std::collections::BTreeMap;
 
@@ -54,6 +54,16 @@ pub fn project_domain_rust_in_memory(
 }
 
 // ---------- file renderers ----------
+
+const SYNTAX: Syntax = Syntax {
+    yes: "true",
+    no: "false",
+    not: "!",
+    and: "&&",
+    or: "||",
+    equal: "==",
+    not_equal: "!=",
+};
 
 fn cargo_toml(ir: &DomainIr) -> String {
     format!(
@@ -235,16 +245,16 @@ fn aggregates(ir: &DomainIr) -> String {
                     "    pub fn {mname}(&self, quantity: Quantity, _issued_by: Role, occurred_at: String) -> Result<{ret}, DomainError> {{\n{guards}        Ok({ret} {{ aggregate_id: self.id.clone(), quantity, occurred_at }})\n    }}\n",
                     mname = m.name,
                     ret = ret,
-                    guards = m.guard_checks.iter().map(|g| format!("        self.{}()?;\n", g.check_method)).collect::<String>()
+                    guards = m.guard_checks.iter().map(|g| format!("        self.{}(&quantity)?;\n", g.check_method)).collect::<String>()
                 )),
                 None => s.push_str(&format!(
                     "    pub fn {mname}(&self, quantity: Quantity, _issued_by: Role) -> Result<(), DomainError> {{\n{guards}        Ok(())\n    }}\n",
                     mname = m.name,
-                    guards = m.guard_checks.iter().map(|g| format!("        self.{}()?;\n", g.check_method)).collect::<String>()
+                    guards = m.guard_checks.iter().map(|g| format!("        self.{}(&quantity)?;\n", g.check_method)).collect::<String>()
                 )),
             }
         }
-        // Guard hooks (no-op in v1).
+        // Guard methods: each fails unless its compiled policy holds.
         let mut seen: Vec<String> = Vec::new();
         for g in agg.methods.iter().flat_map(|m| m.guard_checks.iter()) {
             if seen.contains(&g.check_method) {
@@ -257,10 +267,21 @@ fn aggregates(ir: &DomainIr) -> String {
                 .find(|e| e.name == g.error)
                 .and_then(|e| e.rationale.clone())
                 .unwrap_or_else(|| "Policy guard.".to_string());
+            let mut condition = format!("!({})", g.predicate.render(&SYNTAX));
+            let mut parameter = "_quantity";
+            if g.predicate.reads_quantity() {
+                // The limit is stated in the resource's unit; fail closed otherwise.
+                condition = format!(
+                    "quantity.unit != {unit:?} || !quantity.amount.is_finite() || {condition}",
+                    unit = agg.unit
+                );
+                parameter = "quantity";
+            }
             s.push_str(&format!(
-                "    /// {rationale}\n    pub fn {c}(&self) -> Result<(), DomainError> {{\n        Ok(())\n    }}\n",
+                "    /// {rationale}\n    pub fn {c}(&self, {parameter}: &Quantity) -> Result<(), DomainError> {{\n        if {condition} {{\n            return Err(DomainError::{error});\n        }}\n        Ok(())\n    }}\n",
                 c = g.check_method,
-                rationale = rationale
+                rationale = rationale,
+                error = g.error
             ));
         }
         s.push_str("}\n");

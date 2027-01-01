@@ -12,13 +12,14 @@
 //! | `Flow` (default)   | Command + Event + aggregate method                              |
 //! | `Flow @cqrs cmd`   | Command + aggregate method (no event)                           |
 //! | `Flow @cqrs event` | Event only (no command, no method)                              |
-//! | `Policy`           | Domain error `<Pascal>Violation` + `check_<slug>()` guard       |
+//! | `Policy`           | Domain error `<Pascal>Violation` + compiled `check_<slug>` guard |
 //! | `Metric`           | Query `get_<slug>()` on `<Ns>ReadModel`                         |
 //! | `Pattern`          | Value object validating against the regex                       |
 //! | `Role`             | Enum `Role { <Pascal>, ... }`; commands carry `issued_by: Role` |
 //! | `Relation`         | Doc-comment line on the Role enum                               |
 
 use crate::graph::Graph;
+use crate::policy::{BinaryOp, Expression, Policy, PolicyModality, Quantifier, UnaryOp};
 use crate::projection::flows::ResolvedFlow;
 use crate::projection::flows::{collect_flows, model_namespace};
 use crate::projection::ids::{pascal, slug, NameRegistrar};
@@ -28,10 +29,12 @@ use std::collections::BTreeMap;
 /// command → aggregate → event).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct GuardCheck {
-    /// `check_<slug(policy)>` — the no-op guard hook the method calls.
+    /// `check_<slug(policy)>` — the guard the method calls.
     pub check_method: String,
-    /// `<Pascal>Violation` — the error the guard may raise.
+    /// `<Pascal>Violation` — the error the guard raises.
     pub error: String,
+    /// The compiled policy: the guard raises `error` unless this holds.
+    pub predicate: Predicate,
 }
 
 /// A method on an aggregate root, minted from one flow.
@@ -46,7 +49,7 @@ pub struct MethodIr {
     pub from_entity: String,
     pub to_entity: String,
     pub quantity: String,
-    /// Every policy guards every method in v1 (no-op bodies).
+    /// Every policy guards every method.
     pub guard_checks: Vec<GuardCheck>,
 }
 
@@ -94,9 +97,10 @@ pub struct ErrorIr {
     /// `<Pascal(policy)>Violation`.
     pub name: String,
     pub policy_name: String,
-    /// `check_<slug(policy)>` — the no-op guard hook.
+    /// `check_<slug(policy)>` — the guard that raises this error.
     pub check_method: String,
     pub rationale: Option<String>,
+    pub predicate: Predicate,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -199,26 +203,41 @@ impl DomainIr {
             .collect();
         relations_doc.sort();
 
-        // Errors from policies (each policy -> one domain error + one guard hook).
-        let mut errors: Vec<ErrorIr> = graph
-            .all_policies()
-            .iter()
-            .map(|p| {
-                let name = reg.register("ident", &format!("{}Violation", pascal(&p.name)));
-                ErrorIr {
-                    name,
+        // Errors from policies (each policy -> one domain error + one guard).
+        // A policy that cannot be compiled refuses the whole projection.
+        let mut errors: Vec<ErrorIr> = Vec::new();
+        let mut unenforceable: Vec<String> = Vec::new();
+        let mut check_names = NameRegistrar::new();
+        for p in graph.all_policies() {
+            match compile_policy(p, graph) {
+                Ok(predicate) => errors.push(ErrorIr {
+                    name: reg.register("ident", &format!("{}Violation", pascal(&p.name))),
                     policy_name: p.name.clone(),
-                    check_method: format!("check_{}", slug(&p.name)),
+                    check_method: check_names
+                        .register("ident", &format!("check_{}", slug(&p.name))),
                     rationale: p.rationale.clone(),
-                }
-            })
-            .collect();
+                    predicate,
+                }),
+                Err(why) => unenforceable.push(format!("policy '{}': {why}", p.name)),
+            }
+        }
+        if !unenforceable.is_empty() {
+            unenforceable.sort();
+            return Err(format!(
+                "cannot enforce every policy in generated domain code, so nothing was projected. \
+                 {}. A guard can enforce `forall f in flows:` conditions that compare \
+                 `f.quantity` with a number, combined with and/or/not and conditions fixed \
+                 by the model (literals and `relations`).",
+                unenforceable.join("; ")
+            ));
+        }
         errors.sort_by(|a, b| a.name.cmp(&b.name));
         let guard_checks: Vec<GuardCheck> = errors
             .iter()
             .map(|e| GuardCheck {
                 check_method: e.check_method.clone(),
                 error: e.name.clone(),
+                predicate: e.predicate.clone(),
             })
             .collect();
 
@@ -374,6 +393,215 @@ impl DomainIr {
             relations_doc,
             instances,
         })
+    }
+}
+
+/// A policy compiled to a condition on the operation being performed.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Predicate {
+    /// Settled by the model itself at projection time.
+    Const(bool),
+    Not(Box<Predicate>),
+    And(Box<Predicate>, Box<Predicate>),
+    Or(Box<Predicate>, Box<Predicate>),
+    /// `quantity.amount <op> value`.
+    Amount {
+        op: Comparison,
+        value: String,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Comparison {
+    Equal,
+    NotEqual,
+    GreaterThan,
+    LessThan,
+    GreaterThanOrEqual,
+    LessThanOrEqual,
+}
+
+/// The target language's spelling of the boolean operators.
+pub struct Syntax {
+    pub yes: &'static str,
+    pub no: &'static str,
+    pub not: &'static str,
+    pub and: &'static str,
+    pub or: &'static str,
+    pub equal: &'static str,
+    pub not_equal: &'static str,
+}
+
+impl Predicate {
+    /// Whether the condition reads the runtime quantity.
+    pub fn reads_quantity(&self) -> bool {
+        match self {
+            Predicate::Const(_) => false,
+            Predicate::Not(a) => a.reads_quantity(),
+            Predicate::And(a, b) | Predicate::Or(a, b) => a.reads_quantity() || b.reads_quantity(),
+            Predicate::Amount { .. } => true,
+        }
+    }
+
+    pub fn render(&self, syntax: &Syntax) -> String {
+        match self {
+            Predicate::Const(true) => syntax.yes.to_string(),
+            Predicate::Const(false) => syntax.no.to_string(),
+            Predicate::Not(a) => format!("{}({})", syntax.not, a.render(syntax)),
+            Predicate::And(a, b) => {
+                format!("({} {} {})", a.render(syntax), syntax.and, b.render(syntax))
+            }
+            Predicate::Or(a, b) => {
+                format!("({} {} {})", a.render(syntax), syntax.or, b.render(syntax))
+            }
+            Predicate::Amount { op, value } => {
+                let op = match op {
+                    Comparison::Equal => syntax.equal,
+                    Comparison::NotEqual => syntax.not_equal,
+                    Comparison::GreaterThan => ">",
+                    Comparison::LessThan => "<",
+                    Comparison::GreaterThanOrEqual => ">=",
+                    Comparison::LessThanOrEqual => "<=",
+                };
+                format!("quantity.amount {op} {value}")
+            }
+        }
+    }
+}
+
+fn compile_policy(policy: &Policy, graph: &Graph) -> Result<Predicate, String> {
+    if policy.modality == PolicyModality::Permission {
+        return Err("a permission grants rather than restricts, so no guard expresses it".into());
+    }
+    compile_expression(policy.expression(), None, graph)
+}
+
+/// `flow` is the variable bound by an enclosing `forall ... in flows`.
+fn compile_expression(
+    expr: &Expression,
+    flow: Option<&str>,
+    graph: &Graph,
+) -> Result<Predicate, String> {
+    if fixed_by_model(expr, &mut Vec::new()) {
+        let result = Policy::new("static", expr.clone())
+            .evaluate_with_mode(graph, true)?
+            .is_satisfied_tristate;
+        return result
+            .map(Predicate::Const)
+            .ok_or_else(|| format!("`{expr}` is unknown for this model"));
+    }
+    let compile = |e: &Expression| compile_expression(e, flow, graph).map(Box::new);
+    match expr {
+        Expression::Quantifier {
+            quantifier: Quantifier::ForAll,
+            variable,
+            collection,
+            condition,
+        } if flow.is_none() && is_collection(collection, "flows") => {
+            compile_expression(condition, Some(variable), graph)
+        }
+        Expression::Binary {
+            op: BinaryOp::And,
+            left,
+            right,
+        } => Ok(Predicate::And(compile(left)?, compile(right)?)),
+        // `or` and `not` are only per-operation rules inside the `forall`.
+        Expression::Binary {
+            op: BinaryOp::Or,
+            left,
+            right,
+        } if flow.is_some() => Ok(Predicate::Or(compile(left)?, compile(right)?)),
+        Expression::Unary {
+            op: UnaryOp::Not,
+            operand,
+        } if flow.is_some() => Ok(Predicate::Not(compile(operand)?)),
+        Expression::Binary { op, left, right } => {
+            compile_comparison(op, left, right, flow).ok_or_else(|| unsupported(expr))
+        }
+        _ => Err(unsupported(expr)),
+    }
+}
+
+fn unsupported(expr: &Expression) -> String {
+    format!("`{expr}` cannot be compiled")
+}
+
+fn compile_comparison(
+    op: &BinaryOp,
+    left: &Expression,
+    right: &Expression,
+    flow: Option<&str>,
+) -> Option<Predicate> {
+    let flow = flow?;
+    let is_quantity = |e: &Expression| match e {
+        Expression::MemberAccess { object, member } => object == flow && member == "quantity",
+        Expression::Variable(name) => *name == format!("{flow}.quantity"),
+        _ => false,
+    };
+    let (literal, reversed) = if is_quantity(left) {
+        (right, false)
+    } else if is_quantity(right) {
+        (left, true)
+    } else {
+        return None;
+    };
+    let Expression::Literal(serde_json::Value::Number(number)) = literal else {
+        return None;
+    };
+    // Always a float literal, which Rust requires when comparing with `f64`.
+    let mut value = number.to_string();
+    if !value.contains(['.', 'e', 'E']) {
+        value.push_str(".0");
+    }
+    use Comparison as C;
+    let op = match (op, reversed) {
+        (BinaryOp::Equal, _) => C::Equal,
+        (BinaryOp::NotEqual, _) => C::NotEqual,
+        (BinaryOp::GreaterThan, false) | (BinaryOp::LessThan, true) => C::GreaterThan,
+        (BinaryOp::LessThan, false) | (BinaryOp::GreaterThan, true) => C::LessThan,
+        (BinaryOp::GreaterThanOrEqual, false) | (BinaryOp::LessThanOrEqual, true) => {
+            C::GreaterThanOrEqual
+        }
+        (BinaryOp::LessThanOrEqual, false) | (BinaryOp::GreaterThanOrEqual, true) => {
+            C::LessThanOrEqual
+        }
+        _ => return None,
+    };
+    Some(Predicate::Amount { op, value })
+}
+
+fn is_collection(expr: &Expression, name: &str) -> bool {
+    matches!(expr, Expression::Variable(v) if v == name)
+}
+
+/// True when only literals and the model's declared relations decide `expr`.
+/// Generated code cannot add relations, so its value cannot change at runtime.
+/// Anything else (flows, entities, instances) is runtime data.
+fn fixed_by_model<'a>(expr: &'a Expression, bound: &mut Vec<&'a str>) -> bool {
+    let is_bound = |name: &str, bound: &[&str]| bound.contains(&name);
+    match expr {
+        Expression::Literal(_) => true,
+        Expression::Variable(name) => is_bound(name.split('.').next().unwrap_or(name), bound),
+        Expression::MemberAccess { object, .. } => is_bound(object, bound),
+        Expression::Binary { left, right, .. } => {
+            fixed_by_model(left, bound) && fixed_by_model(right, bound)
+        }
+        Expression::Unary { operand, .. } => fixed_by_model(operand, bound),
+        Expression::Quantifier {
+            variable,
+            collection,
+            condition,
+            ..
+        } => {
+            if !is_collection(collection, "relations") {
+                return false;
+            }
+            bound.push(variable);
+            let fixed = fixed_by_model(condition, bound);
+            bound.pop();
+            fixed
+        }
+        _ => false,
     }
 }
 
