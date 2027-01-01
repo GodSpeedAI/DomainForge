@@ -3,6 +3,7 @@
 use domainforge_core::parser::parse_to_graph;
 use domainforge_core::projection::domain::cognate;
 use domainforge_core::projection::sink::ArtifactSink;
+use std::io::Write;
 use std::path::Path;
 use std::process::Command;
 
@@ -135,45 +136,93 @@ fn what_cannot_be_enforced_is_refused_and_nothing_is_written() {
     refused(&format!("{REFUND}Entity \"order\"\n"), "same capability");
 }
 
-/// The installed refund desk example supplies the pinned Cognate packages.
-#[cfg(unix)]
-fn cognate_modules() -> Option<std::path::PathBuf> {
-    let dir = std::env::var_os("COGNATE_NODE_MODULES")
-        .map(std::path::PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME").map(|home| {
-                Path::new(&home).join("projects/cognate/examples/refund-desk/node_modules")
-            })
-        })?;
-    dir.join("@godspeedai/cognate-runtime-bun")
-        .exists()
-        .then_some(dir)
+const OPERATIONS: &str = include_str!("fixtures/domain_cognate_operations.sea");
+const REFUND_DESK: &str = include_str!("fixtures/domain_cognate_refund_desk.sea");
+
+#[test]
+fn operations_records_and_enums_come_from_the_contract() {
+    let dir = tempfile::tempdir().unwrap();
+    project(OPERATIONS, dir.path()).unwrap();
+    let model = read(dir.path(), "src/generated/model.ts");
+    for expected in [
+        r#""operation.issue_refund""#,
+        r#"export type Reason = "damaged" | "late";"#,
+        "export interface IssueRefundInput {",
+        "export interface RefundEntity {",
+        r#"readonly "refund_id": string;"#,
+        r#"readonly "amount": string;"#,
+        r#"readonly "reason": Reason;"#,
+        "refund_over_limit",
+        r#"semanticId: "shop::Refund""#,
+    ] {
+        assert!(model.contains(expected), "{expected}\n{model}");
+    }
+    assert!(read(dir.path(), "src/host.ts").contains("operation.issue_refund is not implemented"));
 }
 
-#[cfg(unix)]
 #[test]
-fn the_generated_app_typechecks_and_enforces_the_approval() {
-    let Some(modules) = cognate_modules() else {
-        eprintln!("skipped: no installed Cognate packages (set COGNATE_NODE_MODULES)");
-        return;
-    };
+fn an_operation_the_app_cannot_enforce_is_refused() {
+    for (from, to, expected) in [
+        ("direction inbound", "direction internal", "direction"),
+        (
+            "amount: decimal (exclusive_min 0)\n    reason: Reason\n}\n\nrecord",
+            "amount: decimal (exclusive_min 0)\n    reason: Reason default \"late\"\n}\n\nrecord",
+            "default",
+        ),
+        ("amount <= 50.00", "state.amount <= 50", "refund_limit"),
+        ("@namespace \"shop\"\n", "", "@namespace"),
+    ] {
+        assert!(OPERATIONS.contains(from), "{from}");
+        refused(&OPERATIONS.replacen(from, to, 1), expected);
+    }
+    // A policy no operation binds must still be enforceable.
+    refused(
+        &format!("{OPERATIONS}policy loose per Constraint Obligation priority 1 as: amount <= 1\n"),
+        "loose",
+    );
+}
+
+/// Install the generated app's pinned packages, typecheck it, and run `suite` inside it.
+/// Without `bun` or a registry this fails in CI and reports a skip elsewhere.
+#[cfg(unix)]
+#[allow(clippy::explicit_write)] // `eprintln!` is captured, which would hide the skip
+fn run_generated_app(source: &str, suite: &str) {
     let dir = tempfile::tempdir().unwrap();
-    project(REFUND, dir.path()).unwrap();
-    std::os::unix::fs::symlink(&modules, dir.path().join("node_modules")).unwrap();
-    std::fs::write(
-        dir.path().join("src/app.test.ts"),
-        include_str!("fixtures/domain_cognate_app.test.ts"),
-    )
-    .unwrap();
+    project(source, dir.path()).unwrap();
+    let bun = |args: &[&str]| {
+        Command::new("bun")
+            .args(args)
+            .current_dir(dir.path())
+            .output()
+    };
+    // An installed tree can be supplied for offline runs; CI always installs.
+    match std::env::var_os("COGNATE_NODE_MODULES") {
+        Some(modules) if std::env::var_os("CI").is_none() => {
+            std::os::unix::fs::symlink(modules, dir.path().join("node_modules")).unwrap();
+        }
+        _ => {
+            let installed = match bun(&["install"]) {
+                Ok(out) if out.status.success() => Ok(()),
+                Ok(out) => Err(String::from_utf8_lossy(&out.stderr).into_owned()),
+                Err(error) => Err(format!("bun did not start: {error}")),
+            };
+            if let Err(why) = installed {
+                assert!(
+                    std::env::var_os("CI").is_none(),
+                    "bun install failed: {why}"
+                );
+                // Written directly so the test harness does not capture it.
+                writeln!(std::io::stderr(), "SKIPPED generated app test: {why}").unwrap();
+                return;
+            }
+        }
+    }
+    std::fs::write(dir.path().join("src/app.test.ts"), suite).unwrap();
     for args in [
         &["node_modules/typescript/bin/tsc", "-p", "tsconfig.json"][..],
         &["test", "src/app.test.ts"][..],
     ] {
-        let out = Command::new("bun")
-            .args(args)
-            .current_dir(dir.path())
-            .output()
-            .expect("bun starts");
+        let out = bun(args).expect("bun starts");
         assert!(
             out.status.success(),
             "bun {args:?} failed:\n{}{}",
@@ -181,4 +230,22 @@ fn the_generated_app_typechecks_and_enforces_the_approval() {
             String::from_utf8_lossy(&out.stderr)
         );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_refund_desk_app_installs_typechecks_and_enforces_the_approval() {
+    run_generated_app(
+        REFUND_DESK,
+        include_str!("fixtures/domain_cognate_app.test.ts"),
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn the_operations_app_installs_typechecks_and_enforces_the_contract() {
+    run_generated_app(
+        OPERATIONS,
+        include_str!("fixtures/domain_cognate_operations.test.ts"),
+    );
 }

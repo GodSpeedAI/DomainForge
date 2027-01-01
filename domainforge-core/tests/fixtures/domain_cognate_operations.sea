@@ -1,0 +1,45 @@
+@namespace "shop"
+@version "0.1.0"
+Role "Cashier"
+policy refund_limit per Constraint Obligation priority 5 as: amount <= 50.00
+
+export enum Reason {
+    damaged = "damaged",
+    late = "late"
+}
+
+export entity "Refund" {
+    key refund_id: uuid
+    amount: decimal (exclusive_min 0)
+    reason: Reason
+}
+
+record IssueRefundInput {
+    refund_id: uuid
+    amount: decimal (exclusive_min 0)
+    reason: Reason
+}
+
+record IssueRefundOutput {
+    refund_id: uuid
+    reason: Reason
+}
+
+operation issue_refund {
+    intent "issue one refund exactly once"
+    direction inbound
+    actor Cashier
+    access policy_governed by refund_limit at precondition fails with refund_over_limit
+    input IssueRefundInput
+    output IssueRefundOutput
+    state Refund
+    effect creates Refund
+    transaction single_aggregate
+    failure invalid_refund for input_validation "input failed record validation"
+    failure refund_over_limit for policy "over 50"
+    failure duplicate_refund for idempotency_conflict, concurrency_conflict "refund_id reused"
+    idempotency keyed_by refund_id
+    concurrency unique_key refund_id
+    evidence operation_trace
+    lifecycle synchronous_request_response
+}

@@ -65,6 +65,10 @@ test("40 is issued without approval and recorded in the read model", async () =>
   expect(view.status).toBe("completed");
   expect(view.output).toMatchObject({ status: "completed" });
   expect(issued).toEqual([40]);
+  const events: string[] = [];
+  for await (const event of app!.service.events(CALLER, { runId: view.runId, follow: false })) events.push(event.eventType);
+  expect(events).toContain(`${ISSUE}.requested`);
+  expect(events).toContain(`${ISSUE}.completed`);
   let read = "";
   for (let i = 0; i < 300 && !read.includes(view.runId); i++) {
     read = JSON.stringify(await app!.service.readProjection(CALLER, { name: "flows" }));

@@ -193,7 +193,9 @@ domainforge project refund-desk.sea --format domain-cognate --output app
 cd app && bun install && bun run typecheck
 ```
 
-This renderer builds from the graph, not the DDD IR. It writes `src/generated/`
+This renderer builds from the graph, not the DDD IR. A model that declares
+`record`, `enum`, `operation` or an entity body takes its types and operations
+from the application contract. It writes `src/generated/`
 on every run and writes `src/host.ts`, `package.json` and `tsconfig.json` only
 when they are missing. The scaffolded `src/host.ts` allows nothing and its
 handlers throw until you write them. What the model becomes, which policies are

@@ -1,14 +1,16 @@
 //! Cognate application renderer. A policy is enforced by the generated app, or the
 //! projection fails and writes nothing. Conventions: `CONVENTIONS.md`.
 
-use crate::application::{FieldContract, FieldType, ScalarType};
+mod contract;
+
+use self::contract::Contract;
 use crate::graph::Graph;
-use crate::parser::ast::AstNode;
 use crate::policy::{BinaryOp, Expression, Policy, PolicyModality, Quantifier};
 use crate::projection::sink::ArtifactSink;
 use indexmap::{IndexMap, IndexSet};
 
 const APP: &str = include_str!("app.ts");
+const DECIMAL: &str = include_str!("decimal.ts");
 const CONVENTIONS: &str = include_str!("CONVENTIONS.md");
 
 /// The pinned Cognate release the generated app is written against.
@@ -32,16 +34,24 @@ struct FlowModel {
 
 /// `source` is the model text the graph was built from; the app loads it at run time.
 pub fn emit(graph: &Graph, source: &str, sink: &mut ArtifactSink) -> Result<Vec<String>, String> {
-    check_source(source)?;
-    let model = model_ts(graph)?;
+    let ast = crate::parser::parse(source).map_err(|e| format!("model does not parse: {e}"))?;
+    if !ast.metadata.imports.is_empty() {
+        return Err("models with imports are not supported: the app loads one file".to_string());
+    }
+    let typed = contract::load(&ast, source)?;
+    // The contract's own resolution shares concept identity with its operations.
+    let graph = typed.as_ref().map_or(graph, |t| &t.graph);
+    let model = model_ts(graph, typed.as_ref())?;
+    let host = host_ts(&model);
     let generated = [
         ("src/generated/model.sea", source.to_string()),
         ("src/generated/model.ts", model.text),
         ("src/generated/app.ts", APP.to_string()),
+        ("src/generated/decimal.ts", DECIMAL.to_string()),
         ("src/generated/CONVENTIONS.md", CONVENTIONS.to_string()),
     ];
     let owned = [
-        ("src/host.ts", host_ts(&model.entities, &model.flows)),
+        ("src/host.ts", host),
         ("package.json", package_json()),
         ("tsconfig.json", TSCONFIG.to_string()),
     ];
@@ -56,33 +66,14 @@ pub fn emit(graph: &Graph, source: &str, sink: &mut ArtifactSink) -> Result<Vec<
     Ok(written)
 }
 
-fn check_source(source: &str) -> Result<(), String> {
-    let ast = crate::parser::parse(source).map_err(|e| format!("model does not parse: {e}"))?;
-    if !ast.metadata.imports.is_empty() {
-        return Err("models with imports are not supported: the app loads one file".to_string());
-    }
-    for declaration in &ast.declarations {
-        let node = match &declaration.node {
-            AstNode::Export(inner) => &inner.node,
-            node => node,
-        };
-        if let AstNode::Operation(operation) = node {
-            return Err(format!(
-                "operation '{}' is not supported yet: its contract would not be enforced",
-                operation.name
-            ));
-        }
-    }
-    Ok(())
-}
-
 struct Model {
     text: String,
     entities: Vec<String>,
     flows: Vec<String>,
+    operations: Vec<String>,
 }
 
-fn model_ts(graph: &Graph) -> Result<Model, String> {
+fn model_ts(graph: &Graph, typed: Option<&Contract>) -> Result<Model, String> {
     let mut used = IndexSet::new();
     let mut claim = |capability: String| {
         if used.insert(capability.clone()) {
@@ -94,32 +85,37 @@ fn model_ts(graph: &Graph) -> Result<Model, String> {
         }
     };
 
-    let mut types = String::new();
+    let mut type_names = IndexSet::new();
+    let mut types = match typed {
+        Some(typed) => typed.types(&mut type_names)?,
+        None => String::new(),
+    };
     let mut handlers = String::new();
     let mut entities = String::new();
     let mut entity_ids = Vec::new();
     for entity in graph.all_entities() {
         let capability = claim(format!("entity.{}.lookup", slug(entity.name())?))?;
         let name = format!("{}Entity", pascal(entity.name())?);
-        if types.contains(&format!("interface {name} ")) {
-            return Err(format!("two entities yield the same type '{name}'"));
+        if !type_names.insert(name.clone()) {
+            return Err(format!("two declarations yield the same type '{name}'"));
         }
-        let fields = match graph.entity_contract(entity.id()) {
-            Some(contract) => contract
-                .fields
-                .iter()
-                .map(|field| field_ts(graph, entity.name(), field))
-                .collect::<Result<Vec<_>, _>>()?
-                .concat(),
-            None => "  readonly id: string;\n".to_string(),
-        };
-        types.push_str(&format!("export interface {name} {{\n{fields}}}\n\n"));
+        let (interface, shape) = match typed {
+            Some(typed) => typed.entity(entity.name(), &name)?,
+            None => None,
+        }
+        .unwrap_or_else(|| {
+            (
+                format!("export interface {name} {{\n  readonly id: string;\n}}\n\n"),
+                "null".to_string(),
+            )
+        });
+        types.push_str(&interface);
         handlers.push_str(&format!(
             "  readonly {}: (key: string) => {name} | null | Promise<{name} | null>;\n",
             quote(&capability)
         ));
         entities.push_str(&format!(
-            "  {{ capability: {}, semanticId: {} }},\n",
+            "  {{ capability: {}, semanticId: {}, shape: {shape} }},\n",
             quote(&capability),
             quote(&format!("{}::{}", entity.namespace(), entity.name()))
         ));
@@ -199,7 +195,12 @@ fn model_ts(graph: &Graph) -> Result<Model, String> {
     }
 
     // Graph iteration order of policies is the declaration order.
-    for policy in graph.all_policies() {
+    let bound = typed.map(Contract::bound_policies).unwrap_or_default();
+    for policy in graph
+        .all_policies()
+        .into_iter()
+        .filter(|p| !bound.contains(&p.id))
+    {
         let (limit, inclusive, approval) =
             compile(policy).map_err(|why| format!("policy '{}': {why}", policy.name))?;
         for flow in flows.values_mut() {
@@ -262,6 +263,16 @@ fn model_ts(graph: &Graph) -> Result<Model, String> {
         flow_ids.push(flow.capability.clone());
     }
 
+    let mut operation_rows = String::new();
+    let mut operation_ids = Vec::new();
+    for operation in typed.iter().flat_map(|t| &t.contract.operations) {
+        let typed = typed.ok_or("operations need a contract")?;
+        let (capability, handler, row) = typed.operation(operation)?;
+        operation_ids.push(claim(capability)?);
+        handlers.push_str(&handler);
+        operation_rows.push_str(&row);
+    }
+
     let text = format!(
         r#"// Generated by DomainForge (domain-cognate). Overwritten on regeneration.
 import type {{ HandlerContext, Json }} from "@godspeedai/cognate-kernel-api";
@@ -289,22 +300,70 @@ export interface Flow {{
   readonly rules: readonly Rule[];
 }}
 
+export type Type =
+  | "string" | "int" | "decimal" | "bool" | "timestamp" | "uuid"
+  | {{ readonly oneOf: readonly string[] }}
+  | {{ readonly listOf: Type }};
+
+export interface Field {{
+  readonly type: Type;
+  readonly optional: boolean;
+  readonly min?: string;
+  readonly max?: string;
+  readonly above?: string;
+  readonly below?: string;
+  readonly minLength?: number;
+  readonly maxLength?: number;
+  readonly minItems?: number;
+  readonly maxItems?: number;
+}}
+
+export type Shape = Readonly<Record<string, Field>>;
+
+export interface Precondition {{
+  readonly policy: string;
+  readonly code: string;
+  readonly holds: (input: Readonly<Record<string, any>>) => boolean;
+}}
+
+export interface Operation {{
+  readonly capability: string;
+  readonly semanticId: string;
+  readonly role: string | null;
+  readonly invalidCode: string;
+  readonly input: Shape;
+  readonly output: Shape;
+  readonly preconditions: readonly Precondition[];
+  /** What the app cannot enforce; `src/host.ts` must record it verbatim. */
+  readonly guarantee: string;
+}}
+
 {types}export interface Handlers {{
 {handlers}}}
 
-export const ENTITIES: readonly {{ readonly capability: string; readonly semanticId: string }}[] = [
+export const ENTITIES: readonly {{ readonly capability: string; readonly semanticId: string; readonly shape: Shape | null }}[] = [
 {entities}];
 
 export const FLOWS: readonly Flow[] = [
 {flow_rows}];
 
-export const CAPABILITY_IDS: readonly string[] = [...ENTITIES, ...FLOWS].map((c) => c.capability);
+export const OPERATIONS: readonly Operation[] = [
+{operation_rows}];
+
+export const CAPABILITY_IDS: readonly string[] = [...ENTITIES, ...FLOWS, ...OPERATIONS].map((c) => c.capability);
 "#
     );
+    // Only the generated comparisons need the import.
+    let text = if text.contains("compareDecimal(i[") {
+        format!("import {{ compareDecimal }} from \"./decimal.ts\";\n{text}")
+    } else {
+        text
+    };
     Ok(Model {
         text,
         entities: entity_ids,
         flows: flow_ids,
+        operations: operation_ids,
     })
 }
 
@@ -395,46 +454,6 @@ fn is_member(expr: &Expression, object_name: &str, member_name: &str) -> bool {
     }
 }
 
-fn field_ts(graph: &Graph, entity: &str, field: &FieldContract) -> Result<String, String> {
-    if !field.constraints.is_empty() || field.default.is_some() {
-        return Err(format!(
-            "entity '{entity}' field '{}' has constraints or a default that the app would not enforce",
-            field.name
-        ));
-    }
-    Ok(format!(
-        "  readonly {}{}: {};\n",
-        quote(&field.name),
-        if field.optional { "?" } else { "" },
-        type_ts(graph, &field.field_type)?
-    ))
-}
-
-fn type_ts(graph: &Graph, field_type: &FieldType) -> Result<String, String> {
-    Ok(match field_type {
-        FieldType::Scalar { scalar } => match scalar {
-            ScalarType::Int => "number",
-            ScalarType::Bool => "boolean",
-            // Decimals stay strings so no digits are lost.
-            ScalarType::String | ScalarType::Decimal | ScalarType::Timestamp | ScalarType::Uuid => {
-                "string"
-            }
-        }
-        .to_string(),
-        FieldType::Quantity { .. } => "string".to_string(),
-        FieldType::EntityRef { .. } => "string".to_string(),
-        FieldType::Enum { symbol } => graph
-            .enum_contract(symbol)
-            .ok_or_else(|| format!("unknown enum '{}'", symbol.0))?
-            .members
-            .iter()
-            .map(|member| quote(&member.wire))
-            .collect::<Vec<_>>()
-            .join(" | "),
-        FieldType::List { element } => format!("readonly ({})[]", type_ts(graph, element)?),
-    })
-}
-
 fn quote(text: &str) -> String {
     serde_json::Value::String(text.to_string()).to_string()
 }
@@ -472,10 +491,12 @@ fn pascal(name: &str) -> Result<String, String> {
     }
 }
 
-fn host_ts(entities: &[String], flows: &[String]) -> String {
-    let stubs: String = entities
+fn host_ts(model: &Model) -> String {
+    let stubs: String = model
+        .entities
         .iter()
-        .chain(flows)
+        .chain(&model.flows)
+        .chain(&model.operations)
         .map(|capability| {
             format!(
                 "  {key}: () => {{\n    throw new Error({message});\n  }},\n",
@@ -484,10 +505,29 @@ fn host_ts(entities: &[String], flows: &[String]) -> String {
             )
         })
         .collect();
+    let (declarations, options) = if model.operations.is_empty() {
+        ("", "")
+    } else {
+        (
+            r#"
+// Who holds a role an operation names. Nobody, until you say so.
+export const hasRole = (_context: HandlerContext, _role: string): boolean => false;
+// The app cannot enforce storage guarantees. Once a handler does, copy its operation's
+// `guarantee` text from ./generated/model.ts here; the app will not start without it.
+export const guarantees: Readonly<Record<string, string>> = {};
+"#,
+            ", hasRole, guarantees",
+        )
+    };
+    let context_import = if model.operations.is_empty() {
+        ""
+    } else {
+        "import type { HandlerContext } from \"@godspeedai/cognate-kernel-api\";\n"
+    };
     format!(
         r#"// Yours: written once and never overwritten.
 import {{ denyAll }} from "@godspeedai/cognate-kernel-api";
-import type {{ ActionPolicy, RuntimeStoreConfig }} from "@godspeedai/cognate-runtime-bun";
+{context_import}import type {{ ActionPolicy, RuntimeStoreConfig }} from "@godspeedai/cognate-runtime-bun";
 import {{ createApp }} from "./generated/app.ts";
 import type {{ Handlers }} from "./generated/model.ts";
 
@@ -499,8 +539,8 @@ export const policy = denyAll;
 export const actions: ActionPolicy = {{
   authorize: () => ({{ allow: false, reason: "no authorization is configured in src/host.ts" }}),
 }};
-
-export const start = (store: RuntimeStoreConfig) => createApp({{ store, handlers, policy, actions }});
+{declarations}
+export const start = (store: RuntimeStoreConfig) => createApp({{ store, handlers, policy, actions{options} }});
 "#
     )
 }
