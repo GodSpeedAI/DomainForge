@@ -40,7 +40,7 @@ jobs:
       commit: ${{ steps.verified.outputs.commit }}
     steps:
       - id: verified
-        uses: GodSpeedAI/SEA-Forge/.github/actions/verified-commit@14de3cc8a2d1f3cf835227e64ad91bef5460ec2d
+        uses: GodSpeedAI/SEA-Forge/.github/actions/verified-commit@27d0d5d2e2415d53f083ef0d9466a7980d9ad938
         with:
           artifact: release-evidence-crates
           ref: ${{ github.sha }}
