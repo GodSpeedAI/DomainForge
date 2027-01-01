@@ -29,6 +29,7 @@
 //! [Cedar]: https://docs.cedarpolicy.com/schema/json-schema.html
 
 use crate::graph::Graph;
+use crate::policy::PolicyModality;
 use crate::projection::flows::{collect_flows, model_namespace};
 use crate::projection::ids::{ident, NameRegistrar};
 use crate::projection::sink::ArtifactSink;
@@ -47,6 +48,7 @@ pub fn emit(
     sink: &mut ArtifactSink,
 ) -> Result<Vec<String>, String> {
     let created_at = created_at.unwrap_or_else(crate::timefmt::now_rfc3339);
+    reject_prohibitions(graph)?;
     let ns = model_namespace(graph)?;
 
     let schema = build_schema(graph, &ns)?;
@@ -55,6 +57,26 @@ pub fn emit(
     sink.write(SCHEMA_FILE, &schema)?;
     sink.write(POLICIES_FILE, &policies)?;
     Ok(vec![SCHEMA_FILE.to_string(), POLICIES_FILE.to_string()])
+}
+
+/// The policy set grants every declared flow. A SEA prohibition cannot yet be
+/// written as a `forbid`, so projecting a model that has one would permit what
+/// it forbids: refuse, naming them, before anything is written.
+fn reject_prohibitions(graph: &Graph) -> Result<(), String> {
+    let mut names: Vec<&str> = graph
+        .all_policies()
+        .into_iter()
+        .filter(|p| p.modality == PolicyModality::Prohibition)
+        .map(|p| p.name.as_str())
+        .collect();
+    if names.is_empty() {
+        return Ok(());
+    }
+    names.sort_unstable();
+    Err(format!(
+        "cedar: cannot express these prohibitions as `forbid` policies, so nothing was written: {}",
+        names.join(", ")
+    ))
 }
 
 /// Binding surface: string in, path→content map out, no filesystem.
@@ -219,6 +241,23 @@ Flow "PurchaseOrder" from "Buyer" to "Supplier" quantity 1
         let graph = parse_to_graph(source).expect("fixture parses");
         project_cedar_in_memory(&graph, "test.sea", Some(FIXED_TS.to_string()))
             .expect("projection succeeds")
+    }
+
+    #[test]
+    fn a_prohibition_is_refused_and_named_instead_of_being_dropped() {
+        let source = r#"
+@namespace "probe"
+Entity "A"
+Entity "B"
+Resource "Funds" units
+Flow "Funds" from "A" to "B" quantity 500
+Policy no_big per Constraint Prohibition priority 1 as:
+    exists f in flows: (f.quantity > 100)
+"#;
+        let graph = parse_to_graph(source).expect("fixture parses");
+        let error = project_cedar_in_memory(&graph, "test.sea", Some(FIXED_TS.to_string()))
+            .expect_err("a prohibition must not be dropped");
+        assert!(error.contains("no_big"), "{error}");
     }
 
     fn schema_doc(files: &BTreeMap<String, String>) -> Value {
