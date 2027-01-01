@@ -11,6 +11,7 @@ Covers:
 """
 
 import json
+import subprocess
 import pytest
 import domainforge
 
@@ -403,6 +404,33 @@ def test_validate_graph_with_pack_returns_json_string():
     assert isinstance(result, str)
     parsed = json.loads(result)
     assert "status" in parsed
+
+
+def test_required_signature_is_checked_against_host_keys():
+    """A self-declared signature never counts; only a trusted key does."""
+    def openssl(*args, stdin=None):
+        return subprocess.run(
+            ["openssl", *args], input=stdin, capture_output=True, text=True, check=True
+        ).stdout
+
+    def keypair():
+        private = openssl("genpkey", "-algorithm", "ed25519")
+        return private, openssl("pkey", "-pubout", stdin=private)
+
+    def status(pack_json, keys):
+        options = json.dumps({"require_signed_pack": True, "trusted_public_keys": keys})
+        result = domainforge.validate_graph_with_pack(pack_json, "test://source", options)
+        return json.loads(result)["status"]
+
+    private, public = keypair()
+    signed = domainforge.sign_pack(make_minimal_pack_json(), private)
+    claimed = json.loads(make_minimal_pack_json())
+    claimed["trust"]["signature_state"] = "signed"
+
+    assert status(signed, [public]) != "blocked"
+    assert status(signed, [keypair()[1]]) == "blocked"
+    assert status(signed, []) == "blocked"
+    assert status(json.dumps(claimed), [public]) == "blocked"
 
 
 def test_validate_graph_with_pack_raises_on_invalid_pack_json():

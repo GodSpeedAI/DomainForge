@@ -141,7 +141,8 @@ The `ValidationOptions` structure controls validation behavior:
   "unknown_concept_policy": "error",
   "deprecated_policy": "error_in_strict",
   "require_signed_pack": true,
-  "allow_unsigned_test_fixtures": false
+  "allow_unsigned_test_fixtures": false,
+  "trusted_public_keys": ["-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----\n"]
 }
 ```
 
@@ -152,6 +153,7 @@ The `ValidationOptions` structure controls validation behavior:
 | `deprecated_policy`            | string   | `warn`    | How to handle deprecated concepts. See table above.  |
 | `require_signed_pack`          | boolean  | `false`   | Whether to require a signed pack.                    |
 | `allow_unsigned_test_fixtures` | boolean  | `false`   | Bypass signature requirement for test fixture packs. |
+| `trusted_public_keys`          | string[] | `[]`      | Ed25519 public keys (PEM) the host trusts. A required signature must verify against one. |
 
 ## Application Contract Diagnostics (APP001–APP015)
 

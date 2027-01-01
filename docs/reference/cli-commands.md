@@ -706,7 +706,7 @@ domainforge pack validate \
   --pack <path> \
   --mode off|warn|strict \
   --deprecated-policy allow|warn|error_in_strict|error_always \
-  --require-signature \
+  --require-signature --trusted-key keys/acme-public.pem \
   --expected-hash <hash> \
   --format human|json|jsonl \
   <input.sea>...
@@ -719,12 +719,14 @@ Options:
 | `--pack` (required)      | Path to the semantic pack JSON file.                               |
 | `--mode`                 | `warn` (default), `off`, or `strict`.                              |
 | `--deprecated-policy`    | `warn` (default), `allow`, `error_in_strict`, or `error_always`.   |
-| `--require-signature`    | Fail if the pack is unsigned.                                      |
+| `--require-signature`    | Require a signature made by a `--trusted-key`.                     |
+| `--trusted-key <pem>`    | Trusted Ed25519 public key; repeatable. Needs `--require-signature`. |
 | `--expected-hash`        | Pin the expected pack content hash for tamper protection.          |
 | `--format`               | Output format: `human` (default), `json`, or `jsonl`.              |
 | `<input.sea>...`         | One or more .sea files to validate.                                |
 
-Exit codes: `0` passed, `1` validation errors, `2` parse error, `3` unsigned pack, `4` signature failure.
+Exit codes: `0` passed, `1` validation errors, `2` parse error, `3` unsigned pack, `4` signature failure
+(wrong key, tampered content, or no `--trusted-key`).
 
 Examples:
 

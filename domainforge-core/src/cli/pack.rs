@@ -3,9 +3,10 @@ use crate::semantic_pack::diff::DiffClassification;
 use crate::semantic_pack::schema::{ConceptDefinition, ReviewRecord};
 use crate::semantic_pack::{
     build_semantic_pack, compute_pack_content_hash, derive_signer_id, diff_packs, sign_pack,
-    validate_graph_with_pack, validate_semantic_pack, verify_pack_signature, ApprovalState,
-    ConceptDef, ConceptKind, ConceptStatus, DiagnosticSeverity, PackBuildInput, SemanticDiagnostic,
-    SemanticPack, SignatureState, ValidationMode, ValidationOptions,
+    validate_graph_with_pack, validate_semantic_pack, verify_pack_signature,
+    verify_trusted_signature, ApprovalState, ConceptDef, ConceptKind, ConceptStatus,
+    DiagnosticSeverity, PackBuildInput, SemanticDiagnostic, SemanticDiagnosticCode, SemanticPack,
+    SignatureState, ValidationMode, ValidationOptions,
 };
 use crate::{parse_to_graph, Graph};
 use anyhow::{Context, Result};
@@ -83,6 +84,13 @@ pub struct PackValidateArgs {
     pub deprecated_policy: DeprecatedPolicyChoice,
     #[arg(long)]
     pub require_signature: bool,
+    /// Public key (PEM file) trusted to sign packs; repeatable.
+    #[arg(
+        long = "trusted-key",
+        value_name = "PEM",
+        requires = "require_signature"
+    )]
+    pub trusted_keys: Vec<PathBuf>,
     #[arg(long)]
     pub expected_hash: Option<String>,
     #[arg(long, value_enum, default_value_t = PackOutputFormat::Human)]
@@ -547,22 +555,35 @@ fn run_validate(args: PackValidateArgs) -> Result<()> {
         }
     }
 
-    if args.require_signature && pack.trust.signature_state != SignatureState::Signed {
-        let msg = format!(
-            "Pack '{}' is unsigned but --require-signature was set",
-            pack.pack_id
-        );
-        match args.format {
-            PackOutputFormat::Json => {
-                let out = serde_json::json!({
-                    "status": "unsigned",
-                    "pack_id": pack.pack_id,
-                });
-                println!("{}", serde_json::to_string_pretty(&out).unwrap());
+    let trusted_public_keys = args
+        .trusted_keys
+        .iter()
+        .map(|path| {
+            fs::read_to_string(path)
+                .with_context(|| format!("Failed to read trusted key: {}", path.display()))
+        })
+        .collect::<Result<Vec<_>>>()?;
+
+    if args.require_signature {
+        if let Err(failure) = verify_trusted_signature(&pack, &trusted_public_keys) {
+            let (status, exit_code) = if failure.code == SemanticDiagnosticCode::PackUnsigned {
+                ("unsigned", EXIT_PACK_UNAVAILABLE)
+            } else {
+                ("signature_invalid", EXIT_SIGNATURE_FAILURE)
+            };
+            match args.format {
+                PackOutputFormat::Json => {
+                    let out = serde_json::json!({
+                        "status": status,
+                        "pack_id": pack.pack_id,
+                        "message": failure.message,
+                    });
+                    println!("{}", serde_json::to_string_pretty(&out).unwrap());
+                }
+                _ => eprintln!("{}", failure.message.red()),
             }
-            _ => eprintln!("{}", msg.red()),
+            std::process::exit(exit_code);
         }
-        std::process::exit(EXIT_PACK_UNAVAILABLE);
     }
 
     let validation_mode = match args.mode {
@@ -583,6 +604,7 @@ fn run_validate(args: PackValidateArgs) -> Result<()> {
         deprecated_policy,
         require_signed_pack: args.require_signature,
         allow_unsigned_test_fixtures: false,
+        trusted_public_keys,
     };
 
     let pack_diagnostics = validate_semantic_pack(&pack)

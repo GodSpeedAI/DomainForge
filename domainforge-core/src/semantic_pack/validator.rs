@@ -4,7 +4,7 @@ use super::diagnostics::{
     SemanticValidationResult, SemanticValidationStatus, ValidationMode, ValidationOptions,
 };
 use super::resolver::{self, ResolveRequest};
-use super::schema::{ConceptStatus, PackRef, PackSetRef, SemanticPack, SignatureState, SourceRef};
+use super::schema::{ConceptStatus, PackRef, PackSetRef, SemanticPack, SourceRef};
 
 const CURRENT_SCHEMA_VERSION: &str = "0.3";
 
@@ -202,6 +202,68 @@ pub fn validate_semantic_pack(
     Ok(diagnostics)
 }
 
+/// Why a pack failed a "signature required" check.
+#[derive(Debug, Clone)]
+pub struct SignatureFailure {
+    pub code: SemanticDiagnosticCode,
+    pub message: String,
+}
+
+/// Check that the pack carries a signature, over its recomputed content hash,
+/// made by one of the host's `trusted_public_keys` (PEM).
+///
+/// `trust.signature_state` and `trust.signed_by` are the pack's own claims and
+/// are deliberately ignored. Fails closed: no keys, an unparsable key, or a
+/// build without the `signing` feature all fail.
+pub fn verify_trusted_signature(
+    pack: &SemanticPack,
+    trusted_public_keys: &[String],
+) -> Result<(), SignatureFailure> {
+    if pack.trust.signature.is_none() {
+        return Err(SignatureFailure {
+            code: SemanticDiagnosticCode::PackUnsigned,
+            message: format!(
+                "Pack '{}' is unsigned but signature is required",
+                pack.pack_id
+            ),
+        });
+    }
+    check_against_keys(pack, trusted_public_keys).map_err(|reason| SignatureFailure {
+        code: SemanticDiagnosticCode::PackSignatureInvalid,
+        message: format!(
+            "Pack '{}' signature is not trusted: {}",
+            pack.pack_id, reason
+        ),
+    })
+}
+
+#[cfg(feature = "signing")]
+fn check_against_keys(pack: &SemanticPack, trusted_public_keys: &[String]) -> Result<(), String> {
+    use super::signing::{verify_pack_signature, VerificationError};
+
+    if trusted_public_keys.is_empty() {
+        return Err("no trusted public key was supplied".to_string());
+    }
+    let mut verified = false;
+    for key in trusted_public_keys {
+        match verify_pack_signature(pack, key.as_bytes()) {
+            Ok(()) => verified = true,
+            Err(VerificationError::InvalidSignature) => {}
+            Err(e) => return Err(format!("{:?}", e)),
+        }
+    }
+    if verified {
+        Ok(())
+    } else {
+        Err("it does not verify against any trusted key".to_string())
+    }
+}
+
+#[cfg(not(feature = "signing"))]
+fn check_against_keys(_pack: &SemanticPack, _trusted_public_keys: &[String]) -> Result<(), String> {
+    Err("this build cannot verify signatures (no 'signing' feature)".to_string())
+}
+
 /// Validate a parsed graph against a semantic pack.
 pub fn validate_graph_with_pack(
     pack: &SemanticPack,
@@ -210,28 +272,23 @@ pub fn validate_graph_with_pack(
 ) -> SemanticValidationResult {
     let pack_ref = make_pack_ref(pack);
 
-    // Check unsigned requirement
-    if options.require_signed_pack
-        && pack.trust.signature_state != SignatureState::Signed
-        && !options.allow_unsigned_test_fixtures
-    {
-        let mut result = empty_result(&pack_ref, options);
-        result.status = SemanticValidationStatus::Blocked;
-        result.diagnostics.push(SemanticDiagnostic {
-            code: SemanticDiagnosticCode::PackUnsigned,
-            severity: DiagnosticSeverity::Error,
-            semantic_truth: SemanticTruth::Invalid,
-            message: format!(
-                "Pack '{}' is unsigned but signature is required",
-                pack.pack_id
-            ),
-            source_ref: SourceRef::pack_uri(&pack.pack_id),
-            pack_ref: pack_ref.clone(),
-            suggestions: vec![],
-            recoverability_hint: "Sign the pack or use --allow-unsigned-for-test-fixtures"
-                .to_string(),
-        });
-        return result;
+    if options.require_signed_pack && !options.allow_unsigned_test_fixtures {
+        if let Err(failure) = verify_trusted_signature(pack, &options.trusted_public_keys) {
+            let mut result = empty_result(&pack_ref, options);
+            result.status = SemanticValidationStatus::Blocked;
+            result.diagnostics.push(SemanticDiagnostic {
+                code: failure.code,
+                severity: DiagnosticSeverity::Error,
+                semantic_truth: SemanticTruth::Invalid,
+                message: failure.message,
+                source_ref: SourceRef::pack_uri(&pack.pack_id),
+                pack_ref: pack_ref.clone(),
+                suggestions: vec![],
+                recoverability_hint: "Sign the pack and supply the signer's public key as trusted"
+                    .to_string(),
+            });
+            return result;
+        }
     }
 
     // Run pack self-validation first

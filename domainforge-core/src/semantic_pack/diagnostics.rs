@@ -187,6 +187,10 @@ pub struct ValidationOptions {
     pub deprecated_policy: DeprecatedPolicy,
     pub require_signed_pack: bool,
     pub allow_unsigned_test_fixtures: bool,
+    /// Ed25519 public keys (PEM) the host trusts to sign packs. When
+    /// `require_signed_pack` is set, the pack's signature must verify against
+    /// one of these; nothing inside the pack is consulted for trust.
+    pub trusted_public_keys: Vec<String>,
 }
 
 impl Default for ValidationOptions {
@@ -197,6 +201,7 @@ impl Default for ValidationOptions {
             deprecated_policy: DeprecatedPolicy::Warn,
             require_signed_pack: false,
             allow_unsigned_test_fixtures: false,
+            trusted_public_keys: Vec::new(),
         }
     }
 }
@@ -209,6 +214,7 @@ impl ValidationOptions {
             deprecated_policy: DeprecatedPolicy::ErrorInStrict,
             require_signed_pack: true,
             allow_unsigned_test_fixtures: false,
+            trusted_public_keys: Vec::new(),
         }
     }
 }

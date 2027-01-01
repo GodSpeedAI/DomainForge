@@ -185,6 +185,7 @@ fn expected_hash_mismatch_blocks_pack_load() {
         deprecated_policy: DeprecatedPolicy::ErrorInStrict,
         require_signed_pack: true,
         allow_unsigned_test_fixtures: false,
+        trusted_public_keys: vec![],
     };
 
     let result = validate_graph_with_pack(&pack, "test://source", &options);

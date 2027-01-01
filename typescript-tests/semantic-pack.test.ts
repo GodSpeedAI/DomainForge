@@ -9,6 +9,7 @@
  *   semanticPackSign, semanticPackVerify
  */
 
+import { generateKeyPairSync } from 'node:crypto';
 import { describe, it, expect } from 'vitest';
 import {
     SemanticTruth,
@@ -552,5 +553,33 @@ describe('semanticPackSign and semanticPackVerify', () => {
     it('semanticPackVerify throws on invalid pack JSON', () => {
         const fakePem = '-----BEGIN PUBLIC KEY-----\nnot-real\n-----END PUBLIC KEY-----';
         expect(() => semanticPackVerify('bad json', fakePem)).toThrow();
+    });
+});
+
+describe('required signatures are checked against host keys', () => {
+    const keypair = () =>
+        generateKeyPairSync('ed25519', {
+            privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+            publicKeyEncoding: { type: 'spki', format: 'pem' },
+        });
+    const status = (packJson: string, keys: string[]) =>
+        JSON.parse(
+            semanticPackValidateGraph(
+                packJson,
+                'test://source',
+                JSON.stringify({ require_signed_pack: true, trusted_public_keys: keys }),
+            ),
+        ).status;
+
+    it('accepts only a signature from a trusted key', () => {
+        const { privateKey, publicKey } = keypair();
+        const signed = semanticPackSign(makeMinimalPackJson(), privateKey);
+        const claimed = JSON.parse(makeMinimalPackJson());
+        claimed.trust.signature_state = 'signed';
+
+        expect(status(signed, [publicKey])).not.toBe('blocked');
+        expect(status(signed, [keypair().publicKey])).toBe('blocked');
+        expect(status(signed, [])).toBe('blocked');
+        expect(status(JSON.stringify(claimed), [publicKey])).toBe('blocked');
     });
 });
