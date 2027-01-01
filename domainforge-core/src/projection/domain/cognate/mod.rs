@@ -19,7 +19,7 @@ const DECIMAL: &str = include_str!("decimal.ts");
 const CONVENTIONS: &str = include_str!("CONVENTIONS.md");
 
 /// The pinned Cognate release the generated app is written against.
-const COGNATE_VERSION: &str = "0.8.0";
+const COGNATE_VERSION: &str = "0.32.1";
 
 struct Limit {
     policy: String,
