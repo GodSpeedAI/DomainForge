@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.26.0](https://github.com/GodSpeedAI/DomainForge/compare/v0.25.1...v0.26.0) (2027-01-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* **projection:** guard methods take the quantity, and models with policies the emitter cannot enforce no longer project.
+* **projection:** guard methods take the quantity, and models with policies the emitter cannot enforce no longer project.
+* **semantic-pack:** require_signed_pack and --require-signature fail unless trusted_public_keys / --trusted-key verify the pack signature.
+
+### Features
+
+* **projection:** add domain-cognate projection ([#216](https://github.com/GodSpeedAI/DomainForge/issues/216)) ([450178d](https://github.com/GodSpeedAI/DomainForge/commit/450178db2989460affc3c89c0a040bdb89326ae3))
+
+
+### Bug Fixes
+
+* **cedar:** refuse to project a model with prohibitions instead of dropping them ([#212](https://github.com/GodSpeedAI/DomainForge/issues/212)) ([ab6be57](https://github.com/GodSpeedAI/DomainForge/commit/ab6be57942e4b5a2780bb90fc25844ab52bf5606))
+* **projection:** enforce or refuse policies in domain projections ([#215](https://github.com/GodSpeedAI/DomainForge/issues/215)) ([fe66f96](https://github.com/GodSpeedAI/DomainForge/commit/fe66f96b7dac84cd3da2756a6a7713d53a533f5d))
+* **semantic-pack:** verify required signatures against host-trusted keys ([#214](https://github.com/GodSpeedAI/DomainForge/issues/214)) ([0409fd0](https://github.com/GodSpeedAI/DomainForge/commit/0409fd0933222b57ff00b94da8693753a6036808))
+
 ## [0.25.1](https://github.com/GodSpeedAI/DomainForge/compare/v0.25.0...v0.25.1) (2026-12-31)
 
 
