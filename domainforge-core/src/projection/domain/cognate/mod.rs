@@ -90,7 +90,8 @@ fn check_policy_literals(source: &str) -> Result<(), String> {
                 .parse::<f64>()
                 .ok()
                 .and_then(|n| Decimal::from_str(&n.to_string()).ok());
-            if held.is_none() || held != Decimal::from_str(written).ok() {
+            // `from_str` would round a literal of more than 28 places, and so agree with `held`.
+            if held.is_none() || held != Decimal::from_str_exact(written).ok() {
                 return Err(format!(
                     "policy literal {written} cannot be held exactly; write it with fewer digits"
                 ));
@@ -426,8 +427,15 @@ export const CAPABILITY_IDS: readonly string[] = [...ENTITIES, ...FLOWS, ...OPER
 fn compile(policy: &Policy) -> Result<(String, bool, bool), String> {
     const FORMS: &str = "only `forall f in flows: (f.quantity <= N)` (or `<`), optionally \
 `or exists r in relations: (r.predicate = \"approves\")`, can be enforced";
-    if policy.modality == PolicyModality::Permission {
-        return Err("a Permission policy grants, and the app grants nothing".to_string());
+    match policy.modality {
+        PolicyModality::Obligation => {}
+        PolicyModality::Permission => {
+            return Err("a Permission policy grants, and the app grants nothing".to_string())
+        }
+        // Its expression must not hold; compiled like an Obligation it would allow what it forbids.
+        PolicyModality::Prohibition => {
+            return Err("a Prohibition cannot be enforced; write it as an Obligation".to_string())
+        }
     }
     let Expression::Quantifier {
         quantifier: Quantifier::ForAll,

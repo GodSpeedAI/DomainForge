@@ -202,8 +202,22 @@ fn a_namespace_the_model_file_does_not_state_is_refused() {
 }
 
 #[test]
+fn a_prohibition_is_not_compiled_as_its_opposite() {
+    let source = REFUND.replace(
+        "needs_approval as:",
+        "needs_approval per Constraint Prohibition priority 1 as:",
+    );
+    assert_ne!(source, REFUND);
+    refused(&source, "Prohibition");
+}
+
+#[test]
 fn a_limit_the_parser_would_round_is_refused() {
-    for limit in ["50.0000000000000001", "9007199254740993"] {
+    for limit in [
+        "50.0000000000000001",
+        "9007199254740993",
+        "0.09999999999999999999999999999",
+    ] {
         refused(
             &REFUND.replace("<= 50", &format!("<= {limit}")),
             "cannot be held exactly",
