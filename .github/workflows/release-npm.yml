@@ -2,7 +2,18 @@ name: Release NPM
 
 on:
   workflow_call:
+    inputs:
+      override_reason:
+        required: false
+        type: string
+        default: ""
   workflow_dispatch:
+    inputs:
+      override_reason:
+        description: "Owner only: why this is published although its checks did not pass. The run then waits for the owner's approval."
+        required: false
+        type: string
+        default: ""
 
 # npm Trusted Publishing exchanges GitHub's OIDC identity for a short-lived
 # publish credential. No npm write token is stored in GitHub.
@@ -11,6 +22,30 @@ permissions:
   id-token: write
 
 jobs:
+  # Nothing is published without a yes about the exact commit (GodSpeedAI/SEA-Forge#361).
+  evidence:
+    name: evidence (the release commit passed its checks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    # Overriding needs the owner's approval of this run, in this environment.
+    environment: ${{ inputs.override_reason != '' && 'release-override' || '' }}
+    permissions:
+      contents: read
+      checks: read
+      actions: read
+      issues: read
+      pull-requests: read
+    outputs:
+      commit: ${{ steps.verified.outputs.commit }}
+    steps:
+      - id: verified
+        uses: GodSpeedAI/SEA-Forge/.github/actions/verified-commit@14de3cc8a2d1f3cf835227e64ad91bef5460ec2d
+        with:
+          artifact: release-evidence-npm
+          ref: ${{ github.sha }}
+          wait-minutes: "90"
+          override-reason: ${{ inputs.override_reason }}
+
   # Build and smoke-test every platform before anything is published.
   build:
     name: Build and smoke-test platform packages
@@ -20,7 +55,7 @@ jobs:
 
   publish:
     name: Publish napi bindings to npm
-    needs: build
+    needs: [build, evidence]
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     steps:
@@ -80,6 +115,7 @@ jobs:
           npm publish "./$tgz" --access public --provenance --ignore-scripts
 
   publish-wasm:
+    needs: evidence
     name: Publish WASM package to npm
     runs-on: ubuntu-latest
     steps:

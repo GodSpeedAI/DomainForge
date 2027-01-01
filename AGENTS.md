@@ -50,6 +50,7 @@ Use Graft/zvec to narrow, then verify anchors with `rg` and read only relevant s
 
 Always:
 
+* **Merging and publishing need evidence.** Automation merges a pull request or publishes a commit only after GodSpeedAI/SEA-Forge's `verified-commit` said yes about that exact commit. The checks that count are in `.github/release-evidence.json`. Put its `evidence` job before any new job that can publish; `release-guard` in CI refuses one without it. To merge: `python3 -I <SEA-Forge>/.github/actions/verified-commit/evidence.py merge --repo <owner>/<repo> --pr <n>`, and merge only on exit 0. "No check failed" is not evidence. Only the owner overrides.
 * Make the smallest effective change that fully satisfies the requested outcome; do not deliver MVP-like, partial, placeholder, or knowingly incomplete work unless explicitly requested.
 * Inspect existing patterns and nearby tests before adding new ones.
 * Keep diffs task-bounded and preserve unrelated worktree changes.

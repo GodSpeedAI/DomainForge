@@ -1,7 +1,8 @@
 name: CI
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Every push to main has a run of its own: a commit whose run was dropped could never be proved.
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
   # cancel superseded PR runs; let every main push finish so its caches save
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
@@ -37,6 +38,8 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
+
+      - uses: GodSpeedAI/SEA-Forge/.github/actions/release-guard@14de3cc8a2d1f3cf835227e64ad91bef5460ec2d
 
       # Docs-only pull requests skip the heavy jobs. Pushes to main always run
       # everything. Nothing here is a required status check, so a skipped job
@@ -1332,3 +1335,23 @@ jobs:
           name: domainforge-proof-evidence
           path: evidence/latest/
           if-no-files-found: warn
+
+  # The one answer about this commit. A job may be left out only when the change touched no code.
+  gate:
+    name: gate
+    if: always()
+    needs: [lint, test-rust, package-linux, msrv, test-python, build-wheel-aarch64, test-typescript, npm-platforms, test-integration, test-wasm, security, verify-lean, verify-rdf, verify-cell, verify-rego, verify-openshell, verify-bpmn, verify-cmmn, verify-archimate, verify-otel, verify-baml, verify-dspy, verify-zenml, verify-projection-targets, prove]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed
+        env:
+          CODE: ${{ needs.lint.outputs.code }}
+          LINT: ${{ needs.lint.result }}
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "code=$CODE results: $RESULTS"
+          [ "$LINT" = success ] || exit 1
+          for r in $RESULTS; do
+            [ "$r" = success ] || { [ "$r" = skipped ] && [ "$CODE" = false ]; } || exit 1
+          done
