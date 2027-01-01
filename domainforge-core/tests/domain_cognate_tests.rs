@@ -1,6 +1,6 @@
 //! `domain-cognate`: a Cognate application that enforces the model's policies, or no output.
 
-use domainforge_core::parser::parse_to_graph;
+use domainforge_core::parser::{parse_to_graph, parse_to_graph_with_options, ParseOptions};
 use domainforge_core::projection::domain::cognate;
 use domainforge_core::projection::sink::ArtifactSink;
 use std::path::Path;
@@ -157,6 +157,48 @@ fn operations_records_and_enums_come_from_the_contract() {
         assert!(model.contains(expected), "{expected}\n{model}");
     }
     assert!(read(dir.path(), "src/host.ts").contains("operation.issue_refund is not implemented"));
+}
+
+#[test]
+fn a_record_may_not_shadow_a_type_the_generated_code_uses() {
+    refused(
+        &format!("{OPERATIONS}record Readonly {{\n    value: string\n}}\n"),
+        "Readonly",
+    );
+}
+
+#[test]
+fn every_declared_field_is_an_own_property_of_its_shape() {
+    let dir = tempfile::tempdir().unwrap();
+    project(
+        &format!("{OPERATIONS}record Odd {{\n    __proto__: string\n}}\n"),
+        dir.path(),
+    )
+    .unwrap();
+    project(
+        &OPERATIONS.replace(
+            "    reason: Reason\n",
+            "    reason: Reason\n    __proto__: string\n",
+        ),
+        dir.path(),
+    )
+    .unwrap();
+    assert!(read(dir.path(), "src/generated/model.ts").contains(r#"["__proto__"]: {"#));
+}
+
+#[test]
+fn a_namespace_the_model_file_does_not_state_is_refused() {
+    let source = REFUND.replace("@namespace \"refunds\"\n", "");
+    let options = ParseOptions {
+        default_namespace: Some("registry".to_string()),
+        ..Default::default()
+    };
+    let graph = parse_to_graph_with_options(&source, &options).expect("model parses");
+    let dir = tempfile::tempdir().unwrap();
+    let error = cognate::emit(&graph, &source, &mut ArtifactSink::Dir(dir.path()))
+        .expect_err("projection must refuse");
+    assert!(error.contains("@namespace"), "{error}");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 }
 
 #[test]

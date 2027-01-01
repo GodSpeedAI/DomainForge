@@ -65,8 +65,18 @@ test("input that breaks the contract never reaches the handler", async () => {
     { ...GOOD, issued_at: "2025-02-29T12:00:00Z" },
     { ...GOOD, issued_at: "2025-04-31T12:00:00+01:00" },
     { ...GOOD, issued_at: "2025-13-01T12:00:00Z" },
+    { ...GOOD, issued_at: "2024-01-01T24:00:00Z" },
   ]) {
     await expect(invoke(input)).rejects.toThrow("invalid_refund");
+    expect(calls).toEqual([]);
+    await app!.close();
+    app = undefined;
+  }
+});
+
+test("a decimal beyond 28 digits or places never reaches the handler", async () => {
+  for (const amount of ["0.00000000000000000000000000001", "1.0000000000000000000000000000"]) {
+    await expect(invoke({ ...GOOD, amount })).rejects.toThrow("invalid_refund");
     expect(calls).toEqual([]);
     await app!.close();
     app = undefined;

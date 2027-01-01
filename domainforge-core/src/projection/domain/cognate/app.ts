@@ -23,7 +23,7 @@ export interface AppOptions {
 
 const FORMS: Record<string, RegExp> = {
   decimal: /^-?\d+(\.\d+)?$/,
-  timestamp: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/,
+  timestamp: /^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d+)?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)$/,
   uuid: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
 };
 
@@ -36,7 +36,14 @@ function isType(value: unknown, type: Type): boolean {
   if (type === "bool") return typeof value === "boolean";
   if (typeof value !== "string") return false;
   if (!(FORMS[type]?.test(value) ?? true)) return false;
+  if (type === "decimal") return fitsDecimal(value);
   return type !== "timestamp" || isRealTime(value);
+}
+
+// The contract's bound: 28 significant digits and at most 28 decimal places.
+function fitsDecimal(value: string): boolean {
+  const [whole = "", fraction = ""] = value.replace("-", "").split(".");
+  return fraction.length <= 28 && (whole + fraction).replace(/^0+/, "").length <= 28;
 }
 
 // `Date.parse` rolls a day that does not exist into the next month, so the date must survive a round trip.

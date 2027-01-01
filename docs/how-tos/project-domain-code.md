@@ -189,7 +189,7 @@ provide:
 ## Cognate application (`domain-cognate`)
 
 ```bash
-domainforge project refund-desk.sea --format domain-cognate --output app
+domainforge project refund-desk.sea --format domain-cognate app
 cd app && bun install && bun run typecheck
 ```
 

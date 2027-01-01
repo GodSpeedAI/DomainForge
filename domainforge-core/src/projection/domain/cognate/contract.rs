@@ -14,7 +14,7 @@ use crate::policy::{BinaryOp, Expression, Policy, PolicyModality, UnaryOp};
 use indexmap::IndexSet;
 
 /// Names the generated `model.ts` or TypeScript already uses.
-const RESERVED: [&str; 17] = [
+const RESERVED: [&str; 18] = [
     "FlowRequest",
     "Rule",
     "Flow",
@@ -27,6 +27,7 @@ const RESERVED: [&str; 17] = [
     "HandlerContext",
     "Json",
     "Record",
+    "Readonly",
     "String",
     "Number",
     "Boolean",
@@ -215,7 +216,8 @@ impl Contract {
                     }
                 });
             }
-            rows.push(format!("{}: {{ {row} }}", quote(&field.name)));
+            // Computed, so that `__proto__` is a field and not the object's prototype.
+            rows.push(format!("[{}]: {{ {row} }}", quote(&field.name)));
         }
         Ok(format!("{{ {} }}", rows.join(", ")))
     }

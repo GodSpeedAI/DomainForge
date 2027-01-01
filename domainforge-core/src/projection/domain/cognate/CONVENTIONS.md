@@ -45,7 +45,7 @@ Invoke an operation directly. Before your handler runs, the app checks, in order
 2. The input record: types, required fields, no unknown fields, and `min`, `max`, `exclusive_*`,
    `*_length` and `*_items` constraints. Decimals and quantities are strings, compared exactly.
 3. Each `at precondition` policy. It must be an Obligation that compares required input fields with
-   literals (`==`, `!=`, `<`, `<=`, `>`, `>=`; ordering only for numbers), with `and`, `or`, `not`.
+   literals (`=`, `!=`, `<`, `<=`, `>`, `>=`; ordering only for numbers), with `and`, `or`, `not`.
    `state.*` and `actor` are refused: the app holds no state.
 
 The result is checked against the output record. A rejection carries the failure `code`.
@@ -65,6 +65,12 @@ that the handler does these things; the app does not verify it. The other declar
   answers. The contract declares no event-fed view, so the only Cognate `Projection` is `flows`.
   Operations emit no events and do not appear in it.
 
+## Numbers
+
+An `int` is limited to plus or minus 9007199254740991 (2^53 - 1), the integers a TypeScript
+`number` holds exactly. The contract allows 64 bits; a larger value is refused at run time.
+Decimals and quantities are limited to 28 significant digits and 28 decimal places.
+
 ## What is not enforced
 
 - Identity and authority. Roles, and relations other than `approves`, are descriptive. Your
@@ -77,7 +83,7 @@ that the handler does these things; the app does not verify it. The other declar
 
 ## Refused models
 
-Imports; an invalid application contract; operations whose direction is not `inbound`; entity
+Imports; a namespace that only a registry or the command line supplies; an invalid application contract; operations whose direction is not `inbound`; entity
 fields with defaults; `pattern` constraints; preconditions outside the form above; policies no
 operation binds that do not fit the flow forms; two flows with the same resource, source and
 target; and names that yield the same capability id or TypeScript type.

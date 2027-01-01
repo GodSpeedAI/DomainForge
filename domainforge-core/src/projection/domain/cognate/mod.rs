@@ -11,6 +11,7 @@ use crate::projection::sink::ArtifactSink;
 use indexmap::{IndexMap, IndexSet};
 use pest::Parser;
 use rust_decimal::Decimal;
+use std::collections::BTreeSet;
 use std::str::FromStr;
 
 const APP: &str = include_str!("app.ts");
@@ -46,6 +47,9 @@ pub fn emit(graph: &Graph, source: &str, sink: &mut ArtifactSink) -> Result<Vec<
     let typed = contract::load(&ast, source)?;
     // The contract's own resolution shares concept identity with its operations.
     let graph = typed.as_ref().map_or(graph, |t| &t.graph);
+    if typed.is_none() {
+        check_namespaces(graph, source)?;
+    }
     let model = model_ts(graph, typed.as_ref())?;
     let host = host_ts(&model);
     let generated = [
@@ -92,6 +96,27 @@ fn check_policy_literals(source: &str) -> Result<(), String> {
                 ));
             }
         }
+    }
+    Ok(())
+}
+
+/// The app loads `model.sea` alone, so the ids bound here must be the ones that file yields,
+/// not ones a namespace registry or the command line supplied.
+fn check_namespaces(graph: &Graph, source: &str) -> Result<(), String> {
+    let alone = crate::parser::parse_to_graph(source).map_err(|e| e.to_string())?;
+    let namespaces = |g: &Graph| -> BTreeSet<String> {
+        let entities = g.all_entities();
+        let flows = g.all_flows();
+        entities
+            .iter()
+            .map(|e| format!("{}::{}", e.namespace(), e.name()))
+            .chain(flows.iter().map(|f| f.namespace().to_string()))
+            .collect()
+    };
+    if namespaces(graph) != namespaces(&alone) {
+        return Err(
+            "the model's namespace comes from outside the file: add @namespace to it".to_string(),
+        );
     }
     Ok(())
 }
