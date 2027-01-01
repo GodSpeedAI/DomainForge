@@ -25,7 +25,7 @@ import domainforge
 
 
 CONTRACT_GOLDEN_SHA256 = (
-    "sha256:2f5b948d011bc7e27b3271e931944fb0d0978c078c47a865ea1405cdf3736f6c"
+    "sha256:78b4302c97435f993e1db07704e2bdccfbf2e755df12d796e5ab22400e954c20"
 )
 
 
