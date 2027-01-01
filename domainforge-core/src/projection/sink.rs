@@ -30,6 +30,14 @@ impl ArtifactSink<'_> {
 }
 
 impl ArtifactSink<'_> {
+    /// Whether something is already at `rel`. A dangling link counts, so it is never written through.
+    pub fn exists(&self, rel: &str) -> bool {
+        match self {
+            ArtifactSink::Dir(root) => root.join(rel).symlink_metadata().is_ok(),
+            ArtifactSink::Memory { prefix, map } => map.contains_key(&format!("{prefix}{rel}")),
+        }
+    }
+
     /// Write files that belong together. Nothing already there is touched until every file is ready beside its place.
     pub fn write_together(&mut self, files: &[(&str, String)]) -> Result<(), String> {
         let root = match self {
