@@ -141,9 +141,20 @@ jobs:
           # restore everywhere, save only from main (PR caches would evict main's)
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
+      # The domain-cognate tests install, typecheck and run the generated app.
+      - name: Set up Bun
+        if: needs.lint.outputs.code == 'true'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: latest
+
       - name: Run unit tests
         if: needs.lint.outputs.code == 'true'
         run: just ci-test-rust
+
+      - name: Run the generated Cognate app tests
+        if: needs.lint.outputs.code == 'true'
+        run: cargo test -p domainforge-core --features cli --test domain_cognate_tests -- --ignored
 
       - name: Build release CLI binary (verify)
         if: needs.lint.outputs.code == 'true'

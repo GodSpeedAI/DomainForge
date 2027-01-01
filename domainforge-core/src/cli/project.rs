@@ -184,6 +184,9 @@ pub enum ProjectFormat {
     /// Code operator: Rust DDD/CQRS domain layer — complete crate up to the ports (directory output)
     #[value(name = "domain-rust")]
     DomainRust,
+    /// Code operator: Cognate application — policies enforced or refused, hand-written files kept (directory output)
+    #[value(name = "domain-cognate")]
+    DomainCognate,
 }
 
 #[derive(ValueEnum, Clone, Debug, Copy, Default)]
@@ -329,6 +332,9 @@ pub fn run(args: ProjectArgs) -> Result<()> {
         }
         ProjectFormat::DomainRust => {
             run_domain_rust(&args, &graph)?;
+        }
+        ProjectFormat::DomainCognate => {
+            run_domain_cognate(&args, &graph, &source)?;
         }
         ProjectFormat::Calm => {
             let value = crate::calm::export(&graph)
@@ -1152,6 +1158,34 @@ fn run_domain_typescript(args: &ProjectArgs, graph: &crate::graph::Graph) -> Res
     .map_err(|e| anyhow::anyhow!("domain-typescript projection failed: {e}"))?;
     println!(
         "Projected TypeScript DDD/CQRS domain layer to {} ({} files); validate with `tsc --noEmit`",
+        args.output.display(),
+        files.len()
+    );
+    Ok(())
+}
+
+fn run_domain_cognate(args: &ProjectArgs, graph: &crate::graph::Graph, source: &str) -> Result<()> {
+    if args.recipe.is_some() || args.namespace.is_some() {
+        return Err(anyhow::anyhow!(
+            "--recipe and --namespace are not used by --format domain-cognate (the app loads the whole model)"
+        ));
+    }
+    if args.output.exists() && !args.output.is_dir() {
+        return Err(anyhow::anyhow!(
+            "Output path must be a directory for the domain-cognate projection"
+        ));
+    }
+    std::fs::create_dir_all(&args.output).with_context(|| {
+        format!(
+            "Failed to create output directory {}",
+            args.output.display()
+        )
+    })?;
+    let mut sink = crate::projection::sink::ArtifactSink::Dir(&args.output);
+    let files = crate::projection::domain::cognate::emit(graph, source, &mut sink)
+        .map_err(|e| anyhow::anyhow!("domain-cognate projection failed: {e}"))?;
+    println!(
+        "Projected Cognate application to {} ({} files); implement src/host.ts, then `bun install && bun run typecheck`",
         args.output.display(),
         files.len()
     );

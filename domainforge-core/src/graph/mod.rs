@@ -680,6 +680,10 @@ impl Graph {
         self.entity_contracts.get(entity_id)
     }
 
+    pub fn enum_contract(&self, id: &ApplicationSymbolId) -> Option<&EnumContract> {
+        self.enum_contracts.get(id)
+    }
+
     pub fn validate_entity_instances(&self) -> Result<(), Vec<String>> {
         entity_validation::validate(self)
     }
