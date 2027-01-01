@@ -87,3 +87,4 @@ SEA→DDD mapping and the `@cqrs` annotation switch.
 | Code | Python DDD/CQRS package | `--format domain-python` | stdlib only; `compileall` + `mypy --strict` + `unittest` verified |
 | Code | TypeScript DDD/CQRS package | `--format domain-typescript` | zero runtime deps; `tsc --noEmit` (strict) verified |
 | Code | Rust DDD/CQRS crate | `--format domain-rust` | zero deps; `cargo check` + `cargo test` verified |
+| Code | Cognate application | `--format domain-cognate` | pinned Cognate packages; [conventions](../domainforge-core/src/projection/domain/cognate/CONVENTIONS.md) |

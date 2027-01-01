@@ -82,6 +82,7 @@ domainforge project [OPTIONS] --format <FORMAT> <INPUT> <OUTPUT>
   - `domain-python`: Python DDD/CQRS package
   - `domain-typescript`: TypeScript DDD/CQRS package
   - `domain-rust`: Rust DDD/CQRS zero-dep crate
+  - `domain-cognate`: Cognate application that enforces the model's policies or refuses the model; keeps hand-written files
   - `protobuf`, `proto`: Protocol Buffers `.proto` schemas with optional gRPC services
   - `ai-llm`: LLM JSONL dataset with deterministic splits
   - `ai-graph-ml`: Graph-ML topological training dataset

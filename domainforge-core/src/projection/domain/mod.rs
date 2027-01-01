@@ -8,6 +8,7 @@
 //! syntax and NOTHING else: a renderer never calls `graph.*`, never
 //! re-derives a name, never invents a construct the IR does not carry.
 
+pub mod cognate;
 pub mod ir;
 pub mod python;
 pub mod rust;
