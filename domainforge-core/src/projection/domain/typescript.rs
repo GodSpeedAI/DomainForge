@@ -4,9 +4,10 @@
 //! This renderer never touches [`crate::graph::Graph`].
 
 use crate::graph::Graph;
-use crate::projection::domain::ir::DomainIr;
+use crate::projection::domain::ir::{DomainIr, Syntax};
 use crate::projection::sink::ArtifactSink;
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 pub fn emit(
     graph: &Graph,
@@ -57,6 +58,16 @@ pub fn project_domain_typescript_in_memory(
 }
 
 // ---------- file renderers ----------
+
+const SYNTAX: Syntax = Syntax {
+    yes: "true",
+    no: "false",
+    not: "!",
+    and: "&&",
+    or: "||",
+    equal: "===",
+    not_equal: "!==",
+};
 
 fn package_json(ir: &DomainIr) -> String {
     format!(
@@ -257,6 +268,20 @@ fn aggregates(ir: &DomainIr) -> String {
     let mut s = String::from(
         "import { Role } from \"./roles\";\nimport { Quantity } from \"./valueObjects\";\n",
     );
+    let errors: BTreeSet<&str> = ir
+        .aggregates
+        .iter()
+        .flat_map(|a| &a.methods)
+        .flat_map(|m| &m.guard_checks)
+        .map(|g| g.error.as_str())
+        .collect();
+    if !errors.is_empty() {
+        let errors: Vec<&str> = errors.into_iter().collect();
+        s.push_str(&format!(
+            "import {{ {} }} from \"./errors\";\n",
+            errors.join(", ")
+        ));
+    }
     let event_names: Vec<String> = ir.events.iter().map(|e| e.name.clone()).collect();
     if !event_names.is_empty() {
         s.push_str(&format!(
@@ -275,16 +300,16 @@ fn aggregates(ir: &DomainIr) -> String {
                     "  {cname}(quantity: Quantity, issuedBy: Role, occurredAt: string): {ret} {{\n{guards}    return {{ kind: \"{ret}\", aggregate_id: this.id, quantity, occurred_at: occurredAt }};\n  }}\n",
                     cname = camel(&m.name),
                     ret = ret,
-                    guards = m.guard_checks.iter().map(|g| format!("    this.{}();\n", camel(&g.check_method))).collect::<String>()
+                    guards = m.guard_checks.iter().map(|g| format!("    this.{}(quantity);\n", camel(&g.check_method))).collect::<String>()
                 )),
                 None => s.push_str(&format!(
                     "  {cname}(quantity: Quantity, issuedBy: Role): void {{\n{guards}    return;\n  }}\n",
                     cname = camel(&m.name),
-                    guards = m.guard_checks.iter().map(|g| format!("    this.{}();\n", camel(&g.check_method))).collect::<String>()
+                    guards = m.guard_checks.iter().map(|g| format!("    this.{}(quantity);\n", camel(&g.check_method))).collect::<String>()
                 )),
             }
         }
-        // Guard hooks (no-op in v1).
+        // Guard methods: each throws unless its compiled policy holds.
         let mut seen: Vec<String> = Vec::new();
         for g in agg.methods.iter().flat_map(|m| m.guard_checks.iter()) {
             if seen.contains(&g.check_method) {
@@ -297,10 +322,21 @@ fn aggregates(ir: &DomainIr) -> String {
                 .find(|e| e.name == g.error)
                 .and_then(|e| e.rationale.clone())
                 .unwrap_or_else(|| "Policy guard.".to_string());
+            let mut condition = format!("!({})", g.predicate.render(&SYNTAX));
+            let mut parameter = "_quantity";
+            if g.predicate.reads_quantity() {
+                // The limit is stated in the resource's unit; fail closed otherwise.
+                condition = format!(
+                    "quantity.unit !== {unit:?} || !Number.isFinite(quantity.amount) || {condition}",
+                    unit = agg.unit
+                );
+                parameter = "quantity";
+            }
             s.push_str(&format!(
-                "  /** {rationale} */\n  {c}(): void {{ return; }}\n",
+                "  /** {rationale} */\n  {c}({parameter}: Quantity): void {{\n    if ({condition}) {{\n      throw new {error}();\n    }}\n  }}\n",
                 c = camel(&g.check_method),
-                rationale = rationale
+                rationale = rationale,
+                error = g.error
             ));
         }
         s.push_str("}\n");

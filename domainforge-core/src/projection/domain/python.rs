@@ -5,10 +5,11 @@
 //! This renderer never touches [`crate::graph::Graph`].
 
 use crate::graph::Graph;
-use crate::projection::domain::ir::DomainIr;
+use crate::projection::domain::ir::{DomainIr, Syntax};
 use crate::projection::ids::slug;
 use crate::projection::sink::ArtifactSink;
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 /// Emit the Python domain package into `sink`; returns the emitted relative paths.
 pub fn emit(
@@ -70,6 +71,16 @@ pub fn project_domain_python_in_memory(
 }
 
 // ---------- file renderers (explicit indentation; no `\` line continuation) ----------
+
+const SYNTAX: Syntax = Syntax {
+    yes: "True",
+    no: "False",
+    not: "not ",
+    and: "and",
+    or: "or",
+    equal: "==",
+    not_equal: "!=",
+};
 
 fn pyproject(ir: &DomainIr) -> String {
     format!(
@@ -264,7 +275,22 @@ fn events(ir: &DomainIr) -> String {
 }
 
 fn aggregates(ir: &DomainIr) -> String {
-    let mut s = String::from("from dataclasses import dataclass\n\n");
+    let guards: Vec<_> = ir
+        .aggregates
+        .iter()
+        .flat_map(|a| &a.methods)
+        .flat_map(|m| &m.guard_checks)
+        .collect();
+    let mut s = String::new();
+    if guards.iter().any(|g| g.predicate.reads_quantity()) {
+        s.push_str("import math\n");
+    }
+    s.push_str("from dataclasses import dataclass\n\n");
+    let errors: BTreeSet<&str> = guards.iter().map(|g| g.error.as_str()).collect();
+    if !errors.is_empty() {
+        let errors: Vec<&str> = errors.into_iter().collect();
+        s.push_str(&format!("from .errors import {}\n", errors.join(", ")));
+    }
     let event_names: Vec<String> = ir.events.iter().map(|e| e.name.clone()).collect();
     if !event_names.is_empty() {
         s.push_str(&format!("from .events import {}\n", event_names.join(", ")));
@@ -301,7 +327,7 @@ fn aggregates(ir: &DomainIr) -> String {
                         mname = m.name, ret = ret, doc = method_doc
                     ));
                     for g in &m.guard_checks {
-                        s.push_str(&format!("        self.{}()\n", g.check_method));
+                        s.push_str(&format!("        self.{}(quantity)\n", g.check_method));
                     }
                     s.push_str(&format!(
                         "        return {ret}(self.id, quantity, occurred_at)\n",
@@ -314,13 +340,13 @@ fn aggregates(ir: &DomainIr) -> String {
                         mname = m.name, doc = method_doc
                     ));
                     for g in &m.guard_checks {
-                        s.push_str(&format!("        self.{}()\n", g.check_method));
+                        s.push_str(&format!("        self.{}(quantity)\n", g.check_method));
                     }
                     s.push_str("        return None\n");
                 }
             }
         }
-        // Guard hook methods (no-op in v1; the policy expression is not compiled).
+        // Guard methods: each raises unless its compiled policy holds.
         let mut seen: Vec<String> = Vec::new();
         for g in agg.methods.iter().flat_map(|m| m.guard_checks.iter()) {
             if seen.contains(&g.check_method) {
@@ -333,10 +359,19 @@ fn aggregates(ir: &DomainIr) -> String {
                 .find(|e| e.name == g.error)
                 .and_then(|e| e.rationale.clone())
                 .unwrap_or_else(|| "Policy guard.".to_string());
+            let mut condition = format!("not ({})", g.predicate.render(&SYNTAX));
+            if g.predicate.reads_quantity() {
+                // The limit is stated in the resource's unit; fail closed otherwise.
+                condition = format!(
+                    "quantity.unit != {unit:?} or not math.isfinite(quantity.amount) or {condition}",
+                    unit = agg.unit
+                );
+            }
             s.push_str(&format!(
-                "\n    def {c}(self) -> None:\n        \"\"\"{rationale}\"\"\"\n        return None\n",
+                "\n    def {c}(self, quantity: Quantity) -> None:\n        \"\"\"{rationale}\"\"\"\n        if {condition}:\n            raise {error}()\n",
                 c = g.check_method,
-                rationale = rationale
+                rationale = rationale,
+                error = g.error
             ));
         }
     }

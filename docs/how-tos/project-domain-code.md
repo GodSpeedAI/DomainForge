@@ -128,13 +128,29 @@ same mapping.
 | `Flow` (default) | Command `Transfer<Resource>From<From>To<To>` + Event `<Resource>TransferredFrom<From>To<To>` + aggregate method `transfer_to_<to>` |
 | `Flow @cqrs { "kind": "command" }` | Command + aggregate method only (no event) |
 | `Flow @cqrs { "kind": "event" }` | Event only (no command, no method) |
-| `Policy` | Domain error `<Pascal(policy)>Violation` + a no-op guard hook `check_<policy>()` called by each method (the `@rationale` becomes the docstring; the expression is not compiled to code) |
+| `Policy` | Domain error `<Pascal(policy)>Violation` + a guard `check_<policy>(quantity)` compiled from the expression and called by each method (see [Policy guards](#policy-guards)) |
 | `Metric` | Query `get_<metric>()` on a `<Ns>ReadModel` port |
 | `Pattern` | Value object `<Pascal>` wrapping a string, validated against the regex (raises `Invalid<Pascal>`) |
 | `Role` | Enum `Role`; commands carry an `issued_by: Role` field |
 | `Relation` | Doc-comment on the Role enum |
 | `instance` | Example construction in the generated smoke test |
 | Dependency injection | A `Container` composition-root holding every port |
+
+## Policy guards
+
+A guard enforces its policy, or the projection fails and writes nothing. It can
+compile `forall f in flows:` conditions that compare `f.quantity` with a number,
+combined with `and`, `or`, `not`, and conditions the model itself settles
+(literals and `relations`, evaluated once at projection time). Such a comparison
+applies to the quantity being transferred and refuses any other unit than the
+resource's, and non-finite amounts.
+
+Everything else is refused with the policy's name, including aggregates,
+`entities` and instance quantifiers, quantities with units, and `Permission`
+policies.
+
+Guards run in the aggregate methods. Code that builds commands or events
+directly bypasses them.
 
 ## The `@cqrs` annotation switch
 
@@ -156,9 +172,6 @@ Flow "Invoice" @cqrs { "kind": "event" } from "Supplier" to "Buyer" quantity 1
 The generated package stops at the port boundary. To run the domain you
 provide:
 
-- **Policy predicate bodies** — each guard hook (`check_<policy>()`) is a
-  no-op stub returning `Ok`/`None`; fill in the actual predicate from the
-  `@rationale` docstring.
 - **Infrastructure adapters** — concrete repository, event-bus, command-bus,
   and read-model implementations behind the generated ports.
 - **The Rust pattern-VO regex** — the Rust renderer validates non-empty only
