@@ -35,8 +35,15 @@ function isType(value: unknown, type: Type): boolean {
   if (type === "int") return Number.isSafeInteger(value);
   if (type === "bool") return typeof value === "boolean";
   if (typeof value !== "string") return false;
-  if (type === "timestamp" && Number.isNaN(Date.parse(value))) return false;
-  return FORMS[type]?.test(value) ?? true;
+  if (!(FORMS[type]?.test(value) ?? true)) return false;
+  return type !== "timestamp" || isRealTime(value);
+}
+
+// `Date.parse` rolls a day that does not exist into the next month, so the date must survive a round trip.
+function isRealTime(value: string): boolean {
+  const date = value.slice(0, 10);
+  const day = new Date(`${date}T00:00:00Z`);
+  return !Number.isNaN(Date.parse(value)) && !Number.isNaN(day.getTime()) && day.toISOString().startsWith(date);
 }
 
 function meets(value: unknown, field: Field): boolean {

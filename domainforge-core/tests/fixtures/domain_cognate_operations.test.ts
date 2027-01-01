@@ -8,7 +8,7 @@ import { guarantees as scaffolded, handlers as stubs, hasRole as scaffoldedRole 
 const ISSUE = "operation.issue_refund";
 const CALLER = { actor: { id: "c-1", kind: "user" }, tenant: "tenant-a" } as const;
 const ID = "00000000-0000-4000-8000-000000000001";
-const GOOD = { refund_id: ID, amount: "50.00", reason: "late" };
+const GOOD = { refund_id: ID, amount: "50.00", reason: "late", issued_at: "2024-02-29T12:00:00Z" };
 const accepted = Object.fromEntries(OPERATIONS.map((o) => [o.capability, o.guarantee]));
 
 let app: Awaited<ReturnType<typeof createApp>> | undefined;
@@ -26,9 +26,8 @@ const recording: Handlers = {
   },
 };
 
-async function invoke(input: unknown, overrides: Partial<AppOptions> = {}) {
-  calls.length = 0;
-  app = await createApp({
+function start(overrides: Partial<AppOptions> = {}) {
+  return createApp({
     store: ":memory:",
     handlers: recording,
     policy: allowCapabilities("test", CAPABILITY_IDS),
@@ -37,6 +36,11 @@ async function invoke(input: unknown, overrides: Partial<AppOptions> = {}) {
     guarantees: accepted,
     ...overrides,
   });
+}
+
+async function invoke(input: unknown, overrides: Partial<AppOptions> = {}) {
+  calls.length = 0;
+  app = await start(overrides);
   return app.service.invoke(CALLER, { capability: ISSUE, input: input as never });
 }
 
@@ -58,6 +62,9 @@ test("input that breaks the contract never reaches the handler", async () => {
     { ...GOOD, refund_id: "x" },
     { ...GOOD, extra: 1 },
     { refund_id: ID, amount: "1" },
+    { ...GOOD, issued_at: "2025-02-29T12:00:00Z" },
+    { ...GOOD, issued_at: "2025-04-31T12:00:00+01:00" },
+    { ...GOOD, issued_at: "2025-13-01T12:00:00Z" },
   ]) {
     await expect(invoke(input)).rejects.toThrow("invalid_refund");
     expect(calls).toEqual([]);
@@ -72,7 +79,7 @@ test("the declared role is required and the scaffold grants none", async () => {
 });
 
 test("the app will not start until the host accepts what it cannot enforce", async () => {
-  await expect(invoke(GOOD, { guarantees: scaffolded })).rejects.toThrow("idempotency keyed_by refund_id");
+  await expect(start({ guarantees: scaffolded })).rejects.toThrow("idempotency keyed_by refund_id");
 });
 
 test("a result that breaks the contract is refused", async () => {

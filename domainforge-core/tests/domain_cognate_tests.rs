@@ -3,7 +3,6 @@
 use domainforge_core::parser::parse_to_graph;
 use domainforge_core::projection::domain::cognate;
 use domainforge_core::projection::sink::ArtifactSink;
-use std::io::Write;
 use std::path::Path;
 use std::process::Command;
 
@@ -161,12 +160,26 @@ fn operations_records_and_enums_come_from_the_contract() {
 }
 
 #[test]
+fn a_limit_the_parser_would_round_is_refused() {
+    for limit in ["50.0000000000000001", "9007199254740993"] {
+        refused(
+            &REFUND.replace("<= 50", &format!("<= {limit}")),
+            "cannot be held exactly",
+        );
+        refused(
+            &OPERATIONS.replace("<= 50.00", &format!("<= {limit}")),
+            "cannot be held exactly",
+        );
+    }
+}
+
+#[test]
 fn an_operation_the_app_cannot_enforce_is_refused() {
     for (from, to, expected) in [
         ("direction inbound", "direction internal", "direction"),
         (
-            "amount: decimal (exclusive_min 0)\n    reason: Reason\n}\n\nrecord",
-            "amount: decimal (exclusive_min 0)\n    reason: Reason default \"late\"\n}\n\nrecord",
+            "amount: decimal (exclusive_min 0)\n    reason: Reason\n    issued_at: timestamp\n}\n\nrecord",
+            "amount: decimal (exclusive_min 0)\n    reason: Reason default \"late\"\n    issued_at: timestamp\n}\n\nrecord",
             "default",
         ),
         ("amount <= 50.00", "state.amount <= 50", "refund_limit"),
@@ -183,9 +196,8 @@ fn an_operation_the_app_cannot_enforce_is_refused() {
 }
 
 /// Install the generated app's pinned packages, typecheck it, and run `suite` inside it.
-/// Without `bun` or a registry this fails in CI and reports a skip elsewhere.
+/// The callers are `#[ignore]`d, so a run without them is not reported as passed.
 #[cfg(unix)]
-#[allow(clippy::explicit_write)] // `eprintln!` is captured, which would hide the skip
 fn run_generated_app(source: &str, suite: &str) {
     let dir = tempfile::tempdir().unwrap();
     project(source, dir.path()).unwrap();
@@ -194,6 +206,7 @@ fn run_generated_app(source: &str, suite: &str) {
             .args(args)
             .current_dir(dir.path())
             .output()
+            .expect("bun starts")
     };
     // An installed tree can be supplied for offline runs; CI always installs.
     match std::env::var_os("COGNATE_NODE_MODULES") {
@@ -201,20 +214,12 @@ fn run_generated_app(source: &str, suite: &str) {
             std::os::unix::fs::symlink(modules, dir.path().join("node_modules")).unwrap();
         }
         _ => {
-            let installed = match bun(&["install"]) {
-                Ok(out) if out.status.success() => Ok(()),
-                Ok(out) => Err(String::from_utf8_lossy(&out.stderr).into_owned()),
-                Err(error) => Err(format!("bun did not start: {error}")),
-            };
-            if let Err(why) = installed {
-                assert!(
-                    std::env::var_os("CI").is_none(),
-                    "bun install failed: {why}"
-                );
-                // Written directly so the test harness does not capture it.
-                writeln!(std::io::stderr(), "SKIPPED generated app test: {why}").unwrap();
-                return;
-            }
+            let out = bun(&["install"]);
+            assert!(
+                out.status.success(),
+                "bun install failed:\n{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
         }
     }
     std::fs::write(dir.path().join("src/app.test.ts"), suite).unwrap();
@@ -222,7 +227,7 @@ fn run_generated_app(source: &str, suite: &str) {
         &["node_modules/typescript/bin/tsc", "-p", "tsconfig.json"][..],
         &["test", "src/app.test.ts"][..],
     ] {
-        let out = bun(args).expect("bun starts");
+        let out = bun(args);
         assert!(
             out.status.success(),
             "bun {args:?} failed:\n{}{}",
@@ -234,6 +239,7 @@ fn run_generated_app(source: &str, suite: &str) {
 
 #[cfg(unix)]
 #[test]
+#[ignore = "requires bun and the npm registry"]
 fn the_refund_desk_app_installs_typechecks_and_enforces_the_approval() {
     run_generated_app(
         REFUND_DESK,
@@ -243,6 +249,7 @@ fn the_refund_desk_app_installs_typechecks_and_enforces_the_approval() {
 
 #[cfg(unix)]
 #[test]
+#[ignore = "requires bun and the npm registry"]
 fn the_operations_app_installs_typechecks_and_enforces_the_contract() {
     run_generated_app(
         OPERATIONS,

@@ -12,12 +12,14 @@ export entity "Refund" {
     key refund_id: uuid
     amount: decimal (exclusive_min 0)
     reason: Reason
+    issued_at: timestamp
 }
 
 record IssueRefundInput {
     refund_id: uuid
     amount: decimal (exclusive_min 0)
     reason: Reason
+    issued_at: timestamp
 }
 
 record IssueRefundOutput {

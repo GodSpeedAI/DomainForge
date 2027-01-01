@@ -432,10 +432,9 @@ fn comparison(
     let access = format!("i[{}]", quote(&field.name));
     let equality = operator == "===" || operator == "!==";
     let exact = |number: &serde_json::Number| {
+        // `check_policy_literals` has already refused a literal the parser would round.
         let text = number.to_string();
-        // A literal past double precision may already have been rounded by the parser.
-        let digits = text.chars().filter(char::is_ascii_digit).count();
-        if text.contains(['e', 'E']) || digits > 15 {
+        if text.contains(['e', 'E']) {
             Err(format!("literal {text} cannot be compared exactly"))
         } else {
             Ok(text)

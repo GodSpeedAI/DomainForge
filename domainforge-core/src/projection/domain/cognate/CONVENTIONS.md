@@ -26,7 +26,8 @@ The flow's modelled `quantity` is not a limit. Events: `<capability>.requested`,
   a larger request waits for approval. Every flow needs an `approves` relation.
 
 An `approves` relation with no such policy makes every request on that flow wait.
-Any other policy stops the projection; nothing is written.
+Any other policy stops the projection; nothing is written. So does a number in a policy that a
+double cannot hold exactly as written.
 
 The gate is in the flow's agent. The capability refuses every invocation that did not pass it.
 

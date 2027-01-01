@@ -5,9 +5,13 @@ mod contract;
 
 use self::contract::Contract;
 use crate::graph::Graph;
+use crate::parser::{Rule, SeaParser};
 use crate::policy::{BinaryOp, Expression, Policy, PolicyModality, Quantifier};
 use crate::projection::sink::ArtifactSink;
 use indexmap::{IndexMap, IndexSet};
+use pest::Parser;
+use rust_decimal::Decimal;
+use std::str::FromStr;
 
 const APP: &str = include_str!("app.ts");
 const DECIMAL: &str = include_str!("decimal.ts");
@@ -16,7 +20,7 @@ const CONVENTIONS: &str = include_str!("CONVENTIONS.md");
 /// The pinned Cognate release the generated app is written against.
 const COGNATE_VERSION: &str = "0.8.0";
 
-struct Rule {
+struct Limit {
     policy: String,
     limit: String,
     inclusive: bool,
@@ -29,7 +33,7 @@ struct FlowModel {
     semantic_id: String,
     unit: String,
     approvers: IndexSet<String>,
-    rules: Vec<Rule>,
+    rules: Vec<Limit>,
 }
 
 /// `source` is the model text the graph was built from; the app loads it at run time.
@@ -38,6 +42,7 @@ pub fn emit(graph: &Graph, source: &str, sink: &mut ArtifactSink) -> Result<Vec<
     if !ast.metadata.imports.is_empty() {
         return Err("models with imports are not supported: the app loads one file".to_string());
     }
+    check_policy_literals(source)?;
     let typed = contract::load(&ast, source)?;
     // The contract's own resolution shares concept identity with its operations.
     let graph = typed.as_ref().map_or(graph, |t| &t.graph);
@@ -64,6 +69,31 @@ pub fn emit(graph: &Graph, source: &str, sink: &mut ArtifactSink) -> Result<Vec<
         }
     }
     Ok(written)
+}
+
+/// The parser holds a number in a policy as `f64`. Refuse one that would change on the way,
+/// before it can become a limit.
+fn check_policy_literals(source: &str) -> Result<(), String> {
+    let pairs = SeaParser::parse(Rule::program, source).map_err(|e| e.to_string())?;
+    for policy in pairs.flatten().filter(|p| p.as_rule() == Rule::policy_decl) {
+        for number in policy
+            .into_inner()
+            .flatten()
+            .filter(|p| p.as_rule() == Rule::number)
+        {
+            let written = number.as_str();
+            let held = written
+                .parse::<f64>()
+                .ok()
+                .and_then(|n| Decimal::from_str(&n.to_string()).ok());
+            if held.is_none() || held != Decimal::from_str(written).ok() {
+                return Err(format!(
+                    "policy literal {written} cannot be held exactly; write it with fewer digits"
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 struct Model {
@@ -210,7 +240,7 @@ fn model_ts(graph: &Graph, typed: Option<&Contract>) -> Result<Model, String> {
                     policy.name, flow.semantic_id
                 ));
             }
-            flow.rules.push(Rule {
+            flow.rules.push(Limit {
                 policy: policy.name.clone(),
                 limit: limit.clone(),
                 inclusive,
@@ -221,7 +251,7 @@ fn model_ts(graph: &Graph, typed: Option<&Contract>) -> Result<Model, String> {
     for (id, relation) in approvals {
         let flow = &mut flows[&id];
         if !flow.rules.iter().any(|rule| rule.approval) {
-            flow.rules.push(Rule {
+            flow.rules.push(Limit {
                 policy: relation,
                 limit: "0".to_string(),
                 inclusive: true,

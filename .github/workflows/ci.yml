@@ -152,6 +152,10 @@ jobs:
         if: needs.lint.outputs.code == 'true'
         run: just ci-test-rust
 
+      - name: Run the generated Cognate app tests
+        if: needs.lint.outputs.code == 'true'
+        run: cargo test -p domainforge-core --features cli --test domain_cognate_tests -- --ignored
+
       - name: Build release CLI binary (verify)
         if: needs.lint.outputs.code == 'true'
         run: |
