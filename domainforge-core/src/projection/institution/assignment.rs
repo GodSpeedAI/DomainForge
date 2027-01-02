@@ -10,6 +10,7 @@
 
 use super::{readable_condition, separated, Step};
 use crate::graph::Graph;
+use crate::primitives::Instance;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// All the work that may be spent on one model, and the largest one looked at. Beyond either the question is left open.
@@ -150,24 +151,43 @@ struct Named {
     unfit: BTreeSet<String>,
 }
 
+/// What an actor says in one field. Only `Said` is ground for an answer; blank is as unclear as what is no text.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Field<'a> {
+    Said(&'a str),
+    Missing,
+    Unclear,
+}
+
+/// The one reader of an actor's fields.
+fn field<'a>(actor: &'a Instance, name: &str) -> Field<'a> {
+    match actor.get_field(name).map(|v| v.as_str().map(str::trim)) {
+        None => Field::Missing,
+        Some(Some(text)) if !text.is_empty() => Field::Said(text),
+        Some(_) => Field::Unclear,
+    }
+}
+
 fn named(graph: &Graph, person_only: &BTreeSet<&str>) -> Named {
     let mut out = Named::default();
     for actor in graph.all_entity_instances() {
         if actor.entity_type() != "Actor" {
             continue;
         }
-        let Some(role) = actor.get_field("role").and_then(|v| v.as_str()) else {
+        let Field::Said(role) = field(actor, "role") else {
             continue;
         };
-        let substrate = actor.get_field("substrate").map(|v| v.as_str());
+        let substrate = field(actor, "substrate");
         let needs_person = person_only.contains(role);
-        if needs_person && matches!(substrate, Some(Some(s)) if s != "person") {
+        // Only what is known to be something else is not a person.
+        if needs_person && matches!(substrate, Field::Said("expert" | "program")) {
             out.unfit.insert(role.to_string());
             continue;
         }
-        let who = match actor.get_field("participant") {
-            None => Some(actor.name()),
-            Some(v) => v.as_str(),
+        let who = match field(actor, "participant") {
+            Field::Said(who) => Some(who),
+            Field::Missing => Some(actor.name()),
+            Field::Unclear => None,
         };
         // Somebody of whom it is not clear who it is may be anybody else, so they get a name nobody has.
         let name = who.map_or_else(
@@ -179,7 +199,7 @@ fn named(graph: &Graph, person_only: &BTreeSet<&str>) -> Named {
                     .join(" ")
             },
         );
-        if who.is_some() && (!needs_person || substrate == Some(Some("person"))) {
+        if who.is_some() && (!needs_person || substrate == Field::Said("person")) {
             let sure = out.sure.entry(role.to_string()).or_default();
             sure.insert(name.clone());
         }
@@ -289,23 +309,27 @@ impl Search<'_> {
         Some(false)
     }
 
-    /// Edges that are enough to make it impossible: few of them, as far as that can be paid for.
-    fn cause(&mut self, edges: &BTreeSet<Edge>) -> BTreeSet<Edge> {
+    /// Edges that are enough to make it impossible, and whether each of them is known to be needed for that. Where the budget ran
+    /// out it is not: some may have nothing to do with it.
+    fn cause(&mut self, edges: &BTreeSet<Edge>) -> (BTreeSet<Edge>, bool) {
         let Some(near) = self.knot(edges) else {
-            return edges.clone();
+            return (edges.clone(), false);
         };
         let mut core: BTreeSet<Edge> = edges
             .iter()
             .filter(|(a, b)| near.get(a).is_some_and(|n| n.contains(b)))
             .cloned()
             .collect();
+        let mut proven = true;
         for e in core.clone() {
             core.remove(&e);
-            if self.possible(&core) != Some(false) {
+            let without = self.possible(&core);
+            proven &= without.is_some();
+            if without != Some(false) {
                 core.insert(e);
             }
         }
-        core
+        (core, proven)
     }
 }
 
@@ -407,10 +431,10 @@ pub(super) fn assess(graph: &Graph, steps: &[Step]) -> Assessment {
         holders: &perhaps,
         left: BUDGET,
     };
-    let core = if search.possible(&edges) == Some(false) {
+    let (core, proven) = if search.possible(&edges) == Some(false) {
         search.cause(&edges)
     } else {
-        BTreeSet::new()
+        (BTreeSet::new(), true)
     };
     let fits = core.is_empty()
         && Search {
@@ -425,10 +449,11 @@ pub(super) fn assess(graph: &Graph, steps: &[Step]) -> Assessment {
             .flat_map(|(a, b)| [a.as_str(), b.as_str()])
             .collect();
         let roles = roles.into_iter().collect::<Vec<_>>().join(", ");
+        let some = if proven { "" } else { "some of " };
         out.faults.push((
             "NOT_ENOUGH_DIFFERENT_PEOPLE",
             roles.clone(),
-            format!("Those named for {roles} cannot fill these roles: nobody checks or settles what they worked on, and roles kept apart need different people. Name somebody else for one of them."),
+            format!("Those named for {some}{roles} cannot fill these roles: nobody checks or settles what they worked on, and roles kept apart need different people. Name somebody else for one of them."),
         ));
     }
 
@@ -461,11 +486,12 @@ pub(super) fn assess(graph: &Graph, steps: &[Step]) -> Assessment {
             .filter_map(|(w, _)| w.performed_by.as_deref())
             .chain(check.performed_by.as_deref())
             .collect();
-        let broken_by_people = work.iter().any(|(w, _)| {
-            w.performed_by
-                .as_ref()
-                .is_some_and(|b| core.contains(&edge(role, b)))
-        });
+        let broken_by_people = proven
+            && work.iter().any(|(w, _)| {
+                w.performed_by
+                    .as_ref()
+                    .is_some_and(|b| core.contains(&edge(role, b)))
+            });
         let unnamed: Vec<&str> = around
             .iter()
             .copied()

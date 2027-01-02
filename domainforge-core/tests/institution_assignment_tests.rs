@@ -16,7 +16,15 @@ fn graph(steps: &[Row], apart: &[(&str, &str)], actors: &[(&str, &str, &str)]) -
     let mut s = String::from(
         "@namespace \"org\"\n@version \"1.0.0\"\n@owner \"t\"\nentity \"Unit\"\nentity \"Actor\"\n",
     );
-    for role in ["A", "B", "C", "D"] {
+    let mut roles = vec!["A", "B", "C", "D"];
+    for (role, ..) in actors {
+        if role.len() > 1 || *role > "E" {
+            roles.push(role);
+        }
+    }
+    roles.sort_unstable();
+    roles.dedup();
+    for role in roles {
         s += &format!("role \"{role}\"\nrole_binding \"{role}\" for \"Unit\"\n");
     }
     for (n, (id, role, kind, more)) in steps.iter().enumerate() {
@@ -329,8 +337,8 @@ fn the_contract_never_contradicts_the_manifest() {
             .map(|_| {
                 (
                     roles[next(4)],
-                    ["Ann", "Bo", "ann"][next(3)],
-                    ["person", "person", "expert"][next(3)],
+                    ["Ann", "Bo", "ann", ""][next(4)],
+                    ["person", "person", "expert", ""][next(4)],
                 )
             })
             .collect();
@@ -378,4 +386,53 @@ fn a_large_model_is_answered_in_time() {
     let found = blocks(&g);
     assert_eq!(found, ["NOT_ENOUGH_DIFFERENT_PEOPLE"]);
     assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+}
+
+/// A blank says as little as a missing entry, in every field and for every kind of step.
+#[test]
+fn a_blank_entry_says_nothing() {
+    let open = |who: [&str; 2], kind: &str, needs: &str| {
+        let steps = [WORK, ("close", "B", "settlement", needs)];
+        let g = graph(&steps, &[], &[("A", who[0], "person"), ("B", who[1], kind)]);
+        assert_eq!(verdict(&g, "close"), Verdict::Open, "{who:?} {kind:?}");
+        assert!(blocks(&g).is_empty(), "{who:?} {kind:?}");
+    };
+    for blank in ["", "  "] {
+        open(["Ann", blank], "person", "");
+        open([blank, blank], "person", "");
+        open(["Ann", "Bo"], blank, "@requires \"person\"");
+    }
+    // A word this reader does not know is no proof that it is not a person.
+    open(["Ann", "Bo"], "Person", "@requires \"person\"");
+}
+
+/// One small conflict, one part too hard to search, and a pair that has nothing to do with either.
+#[test]
+fn what_could_not_be_searched_to_its_end_breaks_no_other_step() {
+    let hard: Vec<String> = (0..12).map(|n| format!("H{n}")).collect();
+    let people: Vec<String> = (0..11).map(|n| format!("p{n}")).collect();
+    let mut steps: Vec<Row> = vec![
+        ("a_make", "A0", "decision", ""),
+        ("a_close", "A1", "review", "@reviews \"a_make\""),
+        ("z_make", "Y", "decision", ""),
+        ("z_close", "Z", "review", "@reviews \"z_make\""),
+    ];
+    steps.extend(
+        hard.iter()
+            .map(|h| (h.as_str(), h.as_str(), "decision", "")),
+    );
+    let mut apart = Vec::new();
+    let mut actors = vec![
+        ("A0", "one", "person"),
+        ("A1", "one", "person"),
+        ("Y", "yy", "person"),
+        ("Z", "zz", "person"),
+    ];
+    for (n, h) in hard.iter().enumerate() {
+        apart.extend(hard[..n].iter().map(|o| (o.as_str(), h.as_str())));
+        actors.extend(people.iter().map(|p| (h.as_str(), p.as_str(), "person")));
+    }
+    let g = graph(&steps, &apart, &actors);
+    assert_eq!(blocks(&g), ["NOT_ENOUGH_DIFFERENT_PEOPLE"]);
+    assert_eq!(verdict(&g, "z_close"), Verdict::Open);
 }
