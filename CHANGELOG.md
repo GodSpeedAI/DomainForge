@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.27.0](https://github.com/GodSpeedAI/DomainForge/compare/v0.26.0...v0.27.0) (2027-01-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* **projection:** decide from the model whether work can be given out ([#221](https://github.com/GodSpeedAI/DomainForge/issues/221))
+
+### Features
+
+* **projection:** decide from the model whether work can be given out ([#221](https://github.com/GodSpeedAI/DomainForge/issues/221)) ([7f3f494](https://github.com/GodSpeedAI/DomainForge/commit/7f3f494cac467794a6b9cf753ce76221c7a56c6c))
+
+
+### Bug Fixes
+
+* **projection:** refuse a prohibition instead of enforcing its opposite ([#220](https://github.com/GodSpeedAI/DomainForge/issues/220)) ([d86d156](https://github.com/GodSpeedAI/DomainForge/commit/d86d156b11ab5d2a6eb1f635279cee8055f104eb))
+
 ## [0.26.0](https://github.com/GodSpeedAI/DomainForge/compare/v0.25.1...v0.26.0) (2027-01-01)
 
 
