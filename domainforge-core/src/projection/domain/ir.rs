@@ -470,8 +470,17 @@ impl Predicate {
 }
 
 fn compile_policy(policy: &Policy, graph: &Graph) -> Result<Predicate, String> {
-    if policy.modality == PolicyModality::Permission {
-        return Err("a permission grants rather than restricts, so no guard expresses it".into());
+    match policy.modality {
+        PolicyModality::Obligation => {}
+        PolicyModality::Permission => {
+            return Err(
+                "a permission grants rather than restricts, so no guard expresses it".into(),
+            )
+        }
+        // Its expression must not hold; compiled like an Obligation it would allow what it forbids.
+        PolicyModality::Prohibition => {
+            return Err("a Prohibition cannot be enforced; write it as an Obligation".into())
+        }
     }
     compile_expression(policy.expression(), None, graph)
 }

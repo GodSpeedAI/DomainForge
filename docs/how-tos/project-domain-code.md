@@ -146,8 +146,9 @@ applies to the quantity being transferred and refuses any other unit than the
 resource's, and non-finite amounts.
 
 Everything else is refused with the policy's name, including aggregates,
-`entities` and instance quantifiers, quantities with units, and `Permission`
-policies.
+`entities` and instance quantifiers, quantities with units, and `Permission` and
+`Prohibition` policies. Write what must never happen as an obligation: the
+limit that has to hold.
 
 Guards run in the aggregate methods. Code that builds commands or events
 directly bypasses them.
