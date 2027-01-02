@@ -297,6 +297,67 @@ fn a_separated_role_that_nobody_is_named_for_leaves_it_open() {
     assert_eq!(says(&[("C", "D")], &[ann, bo]), Verdict::Open);
 }
 
+/// Whether two steps meet in one case can be unknown although each condition is clear. What holds has to hold either way, and what
+/// is broken has to be broken either way.
+#[test]
+fn no_firm_answer_changes_when_it_is_known_which_steps_meet() {
+    const KIND: &[&str] = &["work", "settlement", "decision", "review"];
+    let (mut n, mut seen) = (5u64, [0usize; 3]);
+    let mut next = |most: usize| {
+        n = n
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (n >> 33) as usize % most
+    };
+    for _ in 0..1_200 {
+        let steps: Vec<(&str, &str, &str, usize)> = ["s0", "s1", "s2", "s3"]
+            .into_iter()
+            .map(|id| {
+                let kind = if id == "s0" { "work" } else { KIND[next(4)] };
+                (id, ["A", "B", "C", "D"][next(4)], kind, next(3))
+            })
+            .collect();
+        let actors: Vec<_> = (0..3 + next(5))
+            .map(|_| {
+                let who = ["Ann", "Bo", "Cy"][next(3)];
+                (["A", "B", "C", "D"][next(4)], who, "person")
+            })
+            .collect();
+        let apart: &[(&str, &str)] = if next(2) == 0 { &[("C", "D")] } else { &[] };
+        // An amount of 7 meets the first two, and an amount of 3 or 12 only one of them.
+        let answers = |when: [&str; 3]| {
+            let rows: Vec<Row> = steps
+                .iter()
+                .map(|(id, role, kind, w)| {
+                    let more = match *kind {
+                        "review" => "@reviews \"s0\"",
+                        _ => when[*w],
+                    };
+                    (*id, *role, *kind, more)
+                })
+                .collect();
+            assignment_checks(&graph(&rows, apart, &actors)).unwrap()
+        };
+        let unknown = answers(["@when \"amount < 10\"", "@when \"amount > 5\"", ""]);
+        unknown.iter().for_each(|c| seen[c.verdict as usize] += 1);
+        for known in [
+            ["", "", ""],
+            ["@when \"risk = low\"", "@when \"risk = high\"", ""],
+        ] {
+            let then = answers(known);
+            for c in unknown.iter().filter(|c| c.verdict != Verdict::Open) {
+                let now = then.iter().find(|t| t.step == c.step).unwrap();
+                // Another step may break once it is known, and a blocked model says nothing firm of the rest.
+                assert_eq!(
+                    now.verdict, c.verdict,
+                    "{steps:?} {actors:?} {known:?} {c:?} {now:?}"
+                );
+            }
+        }
+    }
+    assert!(seen.iter().all(|n| *n > 20), "{seen:?}");
+}
+
 /// A role has one holder for all cases, so three cases that two people could each fill need three people together.
 #[test]
 fn one_choice_of_people_has_to_serve_every_case() {

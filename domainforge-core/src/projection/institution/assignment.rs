@@ -366,6 +366,9 @@ pub(super) fn assess(graph: &Graph, steps: &[Step], blocked: &BTreeSet<&str>) ->
         .map(|(a, b)| edge(&a, &b))
         .collect();
 
+    // Two that may have to stay apart. They break nothing, and nothing holds that could not also keep them apart.
+    let mut maybe: BTreeSet<Edge> = BTreeSet::new();
+
     // Each check with what it is kept apart from: always for a review, and for a settlement where both can happen in one case.
     let mut checks: Vec<(&Step, Vec<(&Step, Together)>)> = Vec::new();
     for check in steps {
@@ -384,10 +387,13 @@ pub(super) fn assess(graph: &Graph, steps: &[Step], blocked: &BTreeSet<&str>) ->
             })
             .collect();
         for (w, t) in &work {
-            if let (Some(a), Some(b), Together::Yes) = (&check.performed_by, &w.performed_by, t) {
-                if a != b {
-                    edges.insert(edge(a, b));
-                }
+            if let (Some(a), Some(b)) = (&check.performed_by, &w.performed_by) {
+                let into = match t {
+                    Together::Yes if a != b => &mut edges,
+                    Together::Yes => continue, // It has its own gap below.
+                    _ => &mut maybe,
+                };
+                into.insert(edge(a, b));
             }
         }
         if checking(check) {
@@ -398,20 +404,23 @@ pub(super) fn assess(graph: &Graph, steps: &[Step], blocked: &BTreeSet<&str>) ->
     // One choice has to serve every case: a role has one holder in all of them, not one for each. So the edges of cases that exclude
     // each other count together, and whoever is named later for any role in them can undo what fits now.
     let nobody: BTreeSet<&str> = edges
-        .iter()
+        .union(&maybe)
         .flat_map(|(a, b)| [a.as_str(), b.as_str()])
         .filter(|r| !holders.contains_key(*r))
         .collect();
 
     // With nobody known for certain there is nobody to search among, and every role counts as not named.
-    let groups = Search {
-        holders,
-        left: BUDGET,
-    }
-    .groups(&edges);
-    let fits = groups
-        .as_ref()
-        .is_some_and(|all| all.iter().all(|(_, fits)| *fits == Some(true)));
+    let search = |edges: &BTreeSet<Edge>| {
+        Search {
+            holders,
+            left: BUDGET,
+        }
+        .groups(edges)
+    };
+    let groups = search(&edges);
+    let fits = maybe.iter().all(|(a, b)| a != b)
+        && search(&edges.union(&maybe).cloned().collect())
+            .is_some_and(|all| all.iter().all(|(_, fits)| *fits == Some(true)));
     let mut impossible: BTreeSet<String> = BTreeSet::new();
     for (group, fits) in groups.into_iter().flatten() {
         if fits == Some(false) {
