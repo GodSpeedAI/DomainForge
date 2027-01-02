@@ -39,7 +39,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: GodSpeedAI/SEA-Forge/.github/actions/release-guard@27d0d5d2e2415d53f083ef0d9466a7980d9ad938
+      - uses: GodSpeedAI/SEA-Forge/.github/actions/release-guard@4eab1d4aaf4436028f3bc8f18833e77a0b61e1b4
 
       # Docs-only pull requests skip the heavy jobs. Pushes to main always run
       # everything. Nothing here is a required status check, so a skipped job

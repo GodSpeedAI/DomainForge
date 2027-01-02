@@ -141,7 +141,7 @@ jobs:
       commit: ${{ steps.verified.outputs.commit }}
     steps:
       - id: verified
-        uses: GodSpeedAI/SEA-Forge/.github/actions/verified-commit@27d0d5d2e2415d53f083ef0d9466a7980d9ad938
+        uses: GodSpeedAI/SEA-Forge/.github/actions/verified-commit@4eab1d4aaf4436028f3bc8f18833e77a0b61e1b4
         with:
           ref: ${{ github.sha }}
           wait-minutes: "90"
