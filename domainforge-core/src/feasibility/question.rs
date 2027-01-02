@@ -249,15 +249,23 @@ fn read_holders(
     Ok(entries)
 }
 
+#[derive(Default)]
+struct Case {
+    /// The role that stands for each step that was done, and who did it.
+    held: Vec<(String, String)>,
+    /// Steps of which what was done does not say whether they can still happen.
+    unsure: BTreeSet<String>,
+}
+
 /// What has happened in a case. A step that was done has its doer for good: it gets a role of its own that only this one can hold,
 /// so the rule needs to know nothing about cases. Steps that will not happen are left out, with every check of them: those that were
-/// skipped, and those whose condition a step that was done rules out.
+/// skipped, and those whose condition a step that was done rules out. Also says which of those left may turn out not to happen.
 fn in_case(
     case: &Value,
     work: &mut Vec<Work>,
     apart: &mut BTreeSet<(String, String)>,
     people: &mut People,
-) -> Result<Vec<(String, String)>, String> {
+) -> Result<Case, String> {
     only(case, &["done", "skipped"], "`case`")?;
     let ids: BTreeSet<String> = work.iter().map(|w| w.id.clone()).collect();
     let mut done: BTreeMap<String, String> = BTreeMap::new();
@@ -289,7 +297,7 @@ fn in_case(
         next.push(step.to_string());
     }
     if work.len() > MOST_STEPS {
-        return Ok(Vec::new()); // Too many to answer for, and nothing will be.
+        return Ok(Case::default()); // Too many to answer for, and nothing will be.
     }
     // What checks a step that does not happen does not happen either.
     let mut skipped = BTreeSet::new();
@@ -305,13 +313,19 @@ fn in_case(
         skipped.insert(step);
     }
     // The facts of a case stay as they are, so what was done tells what they are.
+    let mut unsure = BTreeSet::new();
     {
-        let by_id = work.iter().map(|w| (w.id.as_str(), w)).collect();
+        let by_id: BTreeMap<&str, &Work> = work.iter().map(|w| (w.id.as_str(), w)).collect();
         let when: Vec<_> = work.iter().map(|w| (w, conditions(w, &by_id))).collect();
         for (d, of_done) in when.iter().filter(|(d, _)| done.contains_key(&d.id)) {
             for (w, of_step) in &when {
-                if together(of_done, of_step) != Together::Never {
-                    continue;
+                match together(of_done, of_step) {
+                    Together::Yes => continue,
+                    Together::Unknown => {
+                        unsure.insert(w.id.clone());
+                        continue;
+                    }
+                    Together::Never => {}
                 }
                 if done.contains_key(&w.id) {
                     return Err(format!(
@@ -320,6 +334,17 @@ fn in_case(
                     ));
                 }
                 skipped.insert(w.id.clone());
+            }
+        }
+        // What was done happened, and so did everything it checks.
+        for mut id in done.keys().map(String::as_str) {
+            let mut seen = BTreeSet::new();
+            while seen.insert(id) {
+                unsure.remove(id);
+                match by_id.get(id).and_then(|w| w.reviews.as_deref()) {
+                    Some(checked) => id = checked,
+                    None => break,
+                }
             }
         }
     }
@@ -352,7 +377,7 @@ fn in_case(
         .take(MOST_PAIRS + 1)
         .collect();
     apart.extend(more);
-    Ok(held)
+    Ok(Case { held, unsure })
 }
 
 /// Whether the work of `institution` can be given out. `asked` may name `holders` (role to a list of `participant`, `substrate`
@@ -381,7 +406,7 @@ pub fn answer(institution: &Value, asked: &Value) -> Result<Value, String> {
         }
     }
     let mut people = People::default();
-    let entries = match &asked["holders"] {
+    let entries: Vec<Entry> = match &asked["holders"] {
         Value::Null => list(institution, "actors")?
             .iter()
             .map(|a| {
@@ -394,42 +419,73 @@ pub fn answer(institution: &Value, asked: &Value) -> Result<Value, String> {
             .collect(),
         holders => read_holders(holders, &roles, &mut people)?,
     };
-    let held = match &asked["case"] {
-        Value::Null => Vec::new(),
+    let Case { held, unsure } = match &asked["case"] {
+        Value::Null => Case::default(),
         case => in_case(case, &mut work, &mut apart, &mut people)?,
     };
     let too_many = (apart.len() > MOST_PAIRS).then(|| "too many pairs kept apart".to_string());
     if let Some((own, _)) = held.iter().find(|(own, _)| roles.contains(own.as_str())) {
         return Err(format!("No role may be called {own}"));
     }
-    let person_only = person_only(&work);
-    // Only now is it known who is who: a later line may have shown that two names are one.
-    let mut doers = doers(entries, &roles, &person_only);
-    if let Some(doers) = &mut doers {
-        for who in doers.values_mut() {
-            *who = who.iter().map(|w| people.of(w)).collect();
-        }
-        doers.extend(
-            held.iter()
-                .map(|(own, who)| (own.clone(), BTreeSet::from([people.of(who)]))),
-        );
-    }
-    let blocked = list(institution, "gaps")?
+    let blocked: BTreeSet<String> = list(institution, "gaps")?
         .iter()
         .filter(|g| g["blocks"] == true)
         .map(|g| g["code"].as_str().unwrap_or("an unnamed gap").to_string())
         .filter(|code| !DECIDED_HERE.contains(&code.as_str()))
         .chain(too_many)
         .collect();
-    let apart = apart.into_iter().collect();
-    let question = Question {
-        work,
-        apart,
-        doers,
-        blocked,
+    let apart: Vec<(String, String)> = apart.into_iter().collect();
+    let ask = |work: Vec<Work>| {
+        let person_only = person_only(&work);
+        // Only now is it known who is who: a later line may have shown that two names are one.
+        let mut doers = doers(entries.iter().cloned(), &roles, &person_only);
+        if let Some(doers) = &mut doers {
+            for who in doers.values_mut() {
+                *who = who.iter().map(|w| people.of(w)).collect();
+            }
+            doers.extend(
+                held.iter()
+                    .map(|(own, who)| (own.clone(), BTreeSet::from([people.of(who)]))),
+            );
+        }
+        Question {
+            work,
+            apart: apart.clone(),
+            doers,
+            blocked: blocked.clone(),
+        }
     };
-    let answer = assess(&question);
+    let question = ask(work);
+    let mut answer = assess(&question);
+    if !unsure.is_empty() && answer.verdict != Verdict::Holds {
+        let sure = question.work.iter().filter(|w| !unsure.contains(&w.id));
+        answer = only_certain(answer, &assess(&ask(sure.cloned().collect())));
+    }
     Ok(written(&question, &answer, institution, &held))
+}
+
+/// Every step only ever asks for more. So what holds with all that may happen holds, and what breaks without them is broken. Whatever
+/// depends on a step that may not happen is open.
+fn only_certain(mut all: Answer, sure: &Answer) -> Answer {
+    let broken: BTreeSet<&str> = sure
+        .checks
+        .iter()
+        .filter(|c| c.verdict == Verdict::Broken)
+        .map(|c| c.step.as_str())
+        .collect();
+    for check in &mut all.checks {
+        if check.verdict == Verdict::Broken && !broken.contains(check.step.as_str()) {
+            check.verdict = Verdict::Open;
+            check.because =
+                "what was done does not say whether all the other steps can still happen".into();
+        }
+    }
+    all.faults = sure.faults.clone();
+    all.verdict = match sure.verdict {
+        Verdict::Broken => Verdict::Broken,
+        _ => Verdict::Open,
+    };
+    all
 }
 
 fn written(

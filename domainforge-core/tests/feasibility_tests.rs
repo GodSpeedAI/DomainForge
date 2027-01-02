@@ -68,20 +68,49 @@ fn one_each(a: &'static str, b: &'static str, c: &'static str) -> Value {
     ]))
 }
 
-/// What a case can be like, and how each step asks for it. Nothing else decides what happens.
-const RISKS: [&str; 3] = ["low", "mid", "high"];
+/// What a case can be like: its risk, its level and whether it is urgent. Nothing else decides what happens.
+type Facts = (&'static str, f64, bool);
+type Condition = (&'static str, fn(&Facts) -> bool);
+/// Of the first three it can always be told which exclude each other. Of the others only that they may.
+const CONDITIONS: [Condition; 12] = [
+    ("risk = low", |f| f.0 == "low"),
+    ("risk = mid", |f| f.0 == "mid"),
+    ("risk = high", |f| f.0 == "high"),
+    ("risk != high", |f| f.0 != "high"),
+    ("urgent = true", |f| f.2),
+    ("urgent = false", |f| !f.2),
+    ("level = 1", |f| f.1 == 1.0),
+    ("level = 2", |f| f.1 == 2.0),
+    ("level != 2", |f| f.1 != 2.0),
+    ("level < 5", |f| f.1 < 5.0),
+    ("level >= 5", |f| f.1 >= 5.0),
+    ("level > 10", |f| f.1 > 10.0),
+];
 
 #[test]
 fn the_answer_for_a_case_is_the_same_as_trying_every_way() {
     let mut dice = Dice(7);
     let mut seen = BTreeMap::new();
-    for _ in 0..12_000 {
+    let mut worlds: Vec<Facts> = Vec::new();
+    for risk in ["low", "mid", "high", "other"] {
+        for level in [1.0, 2.0, 3.0, 5.0, 11.0] {
+            worlds.extend([(risk, level, true), (risk, level, false)]);
+        }
+    }
+    for round in 0..24_000 {
+        // Every other round has only conditions that can be told apart, and there the answer has to be exact.
+        let exact = round % 2 == 0;
+        let conditions = if exact {
+            &CONDITIONS[..3]
+        } else {
+            &CONDITIONS[..]
+        };
         struct Step {
             id: String,
             role: usize,
             kind: &'static str,
             reviews: Option<usize>,
-            when: Option<&'static str>,
+            when: Option<Condition>,
             person: bool,
         }
         let mut steps: Vec<Step> = Vec::new();
@@ -97,7 +126,8 @@ fn the_answer_for_a_case_is_the_same_as_trying_every_way() {
                 role: dice.roll(4),
                 kind,
                 reviews: (kind == "review").then(|| dice.roll(n.max(1))),
-                when: (dice.roll(3) == 0).then(|| RISKS[dice.roll(3)]),
+                when: (dice.roll(5) < if exact { 2 } else { 3 })
+                    .then(|| conditions[dice.roll(conditions.len())]),
                 person: dice.roll(6) == 0,
             });
         }
@@ -146,17 +176,17 @@ fn the_answer_for_a_case_is_the_same_as_trying_every_way() {
             "roles": ROLES.map(|r| json!({"name": r})),
             "interactions": steps.iter().map(|s| json!({
                 "id": s.id, "performed_by": ROLES[s.role], "kind": s.kind, "reviews": s.reviews.map(|r| &steps[r].id),
-                "when": s.when.map(|w| format!("risk = {w}")), "requires_person": s.person,
+                "when": s.when.map(|w| w.0), "requires_person": s.person,
             })).collect::<Vec<_>>(),
             "policies": apart.iter().map(|(a, b)| json!({"separates": [ROLES[*a], ROLES[*b]]})).collect::<Vec<_>>(),
             "actors": [], "gaps": [],
         });
 
         // What happens in a case of each kind: a step whose condition is met, whose work is checked only if it happened.
-        let happens = |n: usize, risk: &str| {
+        let happens = |n: usize, facts: &Facts| {
             let mut at = n;
             loop {
-                if steps[at].when.is_some_and(|w| w != risk) || skipped.contains(&at) {
+                if steps[at].when.is_some_and(|w| !w.1(facts)) || skipped.contains(&at) {
                     return false;
                 }
                 match steps[at].reviews {
@@ -165,8 +195,8 @@ fn the_answer_for_a_case_is_the_same_as_trying_every_way() {
                 }
             }
         };
-        let can: Vec<&str> = RISKS
-            .into_iter()
+        let can: Vec<&Facts> = worlds
+            .iter()
             .filter(|r| done.keys().all(|n| happens(*n, r)))
             .collect();
         let said = match answer(&model, &asked(true)) {
@@ -179,8 +209,8 @@ fn the_answer_for_a_case_is_the_same_as_trying_every_way() {
         };
         let show = || format!("{model}\n{}\n{said}", asked(true));
         if can.is_empty() {
-            // Only a step whose own conditions exclude each other can be done and never happen.
-            panic!("{}", show());
+            assert!(!exact, "{}", show()); // Else it may not be seen that this cannot have been.
+            continue;
         }
         // With nothing done every step of the model counts, also one that never happens.
         let there: Vec<usize> = (0..steps.len())
@@ -278,6 +308,24 @@ fn the_answer_for_a_case_is_the_same_as_trying_every_way() {
             (_, true) => "open",
             _ => "holds",
         };
+        if !exact {
+            // Leaving it open is allowed. A firm answer has to be right, and everything else it says with it.
+            if said["verdict"] == "open" {
+                assert_eq!(said["faults"], json!([]), "{}", show());
+                assert!(
+                    said["checks"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .all(|c| c["verdict"] != "broken"),
+                    "{}",
+                    show()
+                );
+                *seen.entry("left open").or_insert(0) += 1;
+                continue;
+            }
+            *seen.entry("firm").or_insert(0) += 1;
+        }
         assert_eq!(said["verdict"], expected, "{}", show());
         *seen.entry(expected).or_insert(0) += 1;
         if done.is_empty() && skipped.is_empty() {
@@ -299,7 +347,9 @@ fn the_answer_for_a_case_is_the_same_as_trying_every_way() {
             .filter(|n| steps[**n].kind == "settlement" || steps[**n].reviews.is_some())
             .map(|n| steps[*n].id.as_str())
             .collect();
-        assert_eq!(checks, should, "{}", show());
+        if exact {
+            assert_eq!(checks, should, "{}", show());
+        }
         if expected != "holds" {
             assert_eq!(said["staffing"], Value::Null);
             continue;
@@ -313,7 +363,13 @@ fn the_answer_for_a_case_is_the_same_as_trying_every_way() {
                 .iter()
                 .map(|w| w.as_str().unwrap().into())
                 .collect();
-            assert_eq!(told, may, "{} {}", steps[n].id, show());
+            // With a step that may not happen only those are named who can in any case.
+            let right = if exact {
+                told == may
+            } else {
+                !told.is_empty() && told.is_subset(&may)
+            };
+            assert!(right, "{} {told:?} {may:?} {}", steps[n].id, show());
         }
         // The staffing it gives is one of those that work.
         let given = &said["staffing"];
@@ -321,7 +377,7 @@ fn the_answer_for_a_case_is_the_same_as_trying_every_way() {
             |w: &Vec<&str>| (0..4).all(|r| holders[r].is_empty() || given[ROLES[r]] == *w[r]);
         assert!(good.iter().any(|w| fits(w)), "{}", show());
     }
-    for what in ["broken", "open", "holds", "refused"] {
+    for what in ["broken", "open", "holds", "refused", "firm", "left open"] {
         assert!(seen[what] > 500, "{seen:?}");
     }
 }
@@ -454,6 +510,37 @@ fn whoever_did_the_work_cannot_settle_it_after_the_roles_have_changed_hands() {
     let next = answer(&office(), &json!({"holders": one_each("Di", "Bo", "Ann")})).unwrap();
     assert_eq!(next["verdict"], "holds");
     assert_eq!(check(&next, "close")["may"], json!(["Ann"]));
+}
+
+#[test]
+fn a_step_that_may_not_happen_breaks_nothing() {
+    for (fast, slow, verdict) in [
+        ("urgent = true", "urgent = false", "open"),
+        ("risk = high", "risk != high", "open"),
+        ("tier = 1", "tier = 2", "open"),
+        ("amount < 5", "amount > 10", "open"),
+        ("risk = high", "risk = low", "holds"),
+        ("risk = high", "risk = high", "broken"),
+    ] {
+        for person in [false, true] {
+            let mut model = institution(
+                &[
+                    ("fast".into(), "A", "work", None),
+                    ("slow".into(), "B", "work", None),
+                    ("close".into(), "C", "settlement", None),
+                ],
+                &[],
+            );
+            model["interactions"][0]["when"] = json!(fast);
+            model["interactions"][1]["when"] = json!(slow);
+            model["interactions"][1]["requires_person"] = json!(person);
+            let who = |p: &str, s: &str| json!([{"participant": p, "substrate": s}]);
+            let holders = json!({"A": who("Ann", "person"), "B": who("Bo", if person { "program" } else { "person" }), "C": who("Bo", "person")});
+            let said = answer(&model, &json!({"holders": holders, "case": {"done": [{"step": "fast", "participant": "Ann"}]}})).unwrap();
+            assert_eq!(said["verdict"], verdict, "{fast}, {slow}, {person}: {said}");
+            assert_eq!(said["faults"] == json!([]), verdict != "broken", "{said}");
+        }
+    }
 }
 
 #[test]

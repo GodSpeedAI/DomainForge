@@ -19,7 +19,9 @@ kept its own copy of the rule, and language models were asked to work out the re
 3. A runtime asks with `institution.json`, the present holders and the state of a case. It gets a verdict, who may do each
    check, the fewest roles that stand in each other's way, and one staffing that works.
 4. A step that was done becomes a role only its doer can hold. The engine needs no notion of a case for that.
-5. What cannot be decided is `open`. What cannot be read is an error.
+5. Every step only adds to what is asked. So where it is not known whether a step still happens, the question is decided with it
+   and without it: `holds` needs the first, `broken` the second, and everything else is `open`.
+6. What cannot be decided is `open`. What cannot be read is an error.
 
 ## Alternatives considered
 
@@ -35,7 +37,7 @@ kept its own copy of the rule, and language models were asked to work out the re
 
 ## Tests
 
-`domainforge-core/tests/feasibility_tests.rs` compares 12 000 organizations and half-done cases, with conditions, unnamed roles and
+`domainforge-core/tests/feasibility_tests.rs` compares 24 000 organizations and half-done cases, with conditions, unnamed roles and
 every kind of step, with trying every way, and the
 answer for a model with the answer for its projected document.
 

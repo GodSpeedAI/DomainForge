@@ -41,7 +41,9 @@ Each role is held by one doer for a whole case, so the answer is for one choice 
 - `done` names who did a step. That stays so, whoever holds the role now.
 - `skipped` names steps that will not happen. What reviews such a step is left out as well.
 - The facts of a case stay as they are. So a step that was done also rules out every step whose condition contradicts its own, and
-  two steps that were done and contradict each other are an error.
+  two steps that were done and contradict each other are an error. Two values of one fact are told apart when they are words. For
+  numbers, yes or no, `!=` and ranges it is not decided whether the step can still happen: nothing is `broken` because of it, and
+  `holds` has to hold with it. `may` then names only those who can in any case.
 - For a `separates:A|B` policy everybody who did a step for a role counts besides whoever holds it now.
 - More than 500 steps or 300 000 pairs kept apart are left `open`.
 - A field or a name that is not known is an error, never an answer.
