@@ -236,6 +236,19 @@ fn a_permission_is_not_turned_into_a_refusal_of_operations() {
 }
 
 #[test]
+fn a_prohibition_is_refused_and_never_turned_round() {
+    let source = model(REFUND, "").replace(
+        "refund_over_50_needs_approval as:",
+        "refund_over_50_needs_approval per Constraint Prohibition priority 1 as:",
+    );
+    for (language, emit) in EMITTERS {
+        let dir = tempfile::tempdir().unwrap();
+        let error = project(emit, &source, dir.path()).expect_err(language);
+        assert!(error.contains("cannot enforce"), "{error}");
+    }
+}
+
+#[test]
 fn no_generated_guard_body_is_empty() {
     // A statically true policy is the easiest one to emit as a no-op.
     for policy in [REFUND, "1 = 1"] {
