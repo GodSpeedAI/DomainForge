@@ -1,20 +1,23 @@
 //! Can this work be given out at all? Nobody checks or settles what they worked on, so some roles need different people. Whether
-//! that can be met is decided here from the model alone, before anybody is asked to do anything.
+//! that can be met is decided here, without asking anybody and without a model guessing.
 //!
-//! The rule is the one the runtime judges a finished case by: a settlement is kept apart from every `work` step, a review from the
+//! This is the one place for the rule. Whoever wants to know asks it a [`Question`]: the projection and the verification contract
+//! for a model ([`crate::projection::institution`]), and a runtime for an organization and its cases as they stand ([`question`]).
+//!
+//! The rule: a settlement is kept apart from every `work` step, a review from the
 //! step it reviews, and a `separates:A|B` rule keeps its two roles apart. One role is held by one doer at a time.
 //!
 //! Three answers, and never a guess. Nothing firm is ever drawn from something unclear:
 //! - While anything else blocks the model, every answer is `Open`. What blocks it may be the very thing that decides, and no list
 //!   of the gaps that matter here has to be kept.
-//! - Who does what is read whole or not at all (`cast`). One entry that cannot be read for certain leaves every answer that
-//!   depends on people `Open`.
+//! - Who does what is known whole or not at all ([`Question::doers`]). One entry that cannot be read for certain leaves every answer
+//!   that depends on people `Open`.
 //!
 //! `no_firm_answer_changes_when_the_unclear_is_filled_in` tests this by filling in every unclear spot in every way.
 
-use super::{readable_condition, separated, Step};
-use crate::graph::Graph;
-use crate::primitives::Instance;
+pub mod question;
+
+use crate::projection::institution::readable_condition;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// All the work that may be spent on one model, and the largest one looked at. Beyond either the question is left open.
@@ -42,22 +45,89 @@ impl Verdict {
 
 /// One step that checks or settles, and whether somebody without a hand in that work can do it.
 #[derive(Debug, Clone)]
-pub struct AssignmentCheck {
+pub struct Check {
     pub step: String,
-    pub namespace: String,
     /// The steps whose doer may not do this one.
     pub apart_from: Vec<String>,
     pub verdict: Verdict,
     pub because: String,
+    /// Who can do it so that all the other roles can still be filled. Only where it holds.
+    pub may: Option<BTreeSet<String>>,
 }
 
-/// What no naming of people can repair, or only another naming: code, element, meaning.
-pub(super) type Fault = (&'static str, String, String);
+/// One step, as far as it matters who does it.
+#[derive(Debug, Clone, Default)]
+pub struct Work {
+    pub id: String,
+    pub performed_by: Option<String>,
+    /// `work`, `review` or `settlement`.
+    pub kind: String,
+    pub reviews: Option<String>,
+    pub when: Option<String>,
+    pub requires_person: bool,
+    /// Something about it could not be read, or is missing: it may be a check. Used only to list it as one.
+    pub unclear: bool,
+}
 
-#[derive(Default)]
-pub(super) struct Assessment {
-    pub checks: Vec<AssignmentCheck>,
+/// Who can do what each role does. One name is one doer. A role that is here with nobody has only others who cannot do it, for
+/// one that needs a person; a role that is not here has nobody named yet.
+pub type Doers = BTreeMap<String, BTreeSet<String>>;
+
+impl Default for Answer {
+    fn default() -> Self {
+        Answer {
+            verdict: Verdict::Open,
+            checks: Vec::new(),
+            faults: Vec::new(),
+            staffing: None,
+        }
+    }
+}
+
+/// One doer has one name, however it is spelled.
+pub fn one_name(who: &str) -> String {
+    who.to_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Question {
+    pub work: Vec<Work>,
+    /// Roles that need different people whatever they do.
+    pub apart: Vec<(String, String)>,
+    /// `None` where only one entry could not be read for certain: that one may be just who is missing.
+    pub doers: Option<Doers>,
+    /// The codes of everything that blocks the model already, except what this is to decide itself ([`DECIDED_HERE`]).
+    pub blocked: BTreeSet<String>,
+}
+
+/// The gaps this answers. Everything else that blocks a model has to be settled first.
+pub const DECIDED_HERE: [&str; 4] = [
+    "SELF_REVIEW",
+    "SETTLES_OWN_WORK",
+    "NOT_ENOUGH_DIFFERENT_PEOPLE",
+    "NO_PERSON_FOR_ROLE",
+];
+
+/// What no naming of people can repair, or only another naming.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fault {
+    pub code: &'static str,
+    /// The step or the roles it is about.
+    pub element: String,
+    pub meaning: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct Answer {
+    /// Of everything together: `Holds` only when each role can be filled and every check holds.
+    pub verdict: Verdict,
+    pub checks: Vec<Check>,
     pub faults: Vec<Fault>,
+    /// One doer for each role that keeps everybody apart who has to be. Only where nothing is broken or open.
+    pub staffing: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -68,7 +138,6 @@ enum Together {
 }
 
 type Edge = (String, String);
-type Holders = BTreeMap<String, BTreeSet<String>>;
 
 fn edge(a: &str, b: &str) -> Edge {
     (a.min(b).to_string(), a.max(b).to_string())
@@ -100,7 +169,7 @@ fn surely_differ(v: &str, w: &str) -> bool {
 }
 
 /// Everything that has to be so for a step to happen: its own condition, and those of what it reviews. `None`: not clear.
-fn conditions<'a>(step: &'a Step, by_id: &BTreeMap<&str, &'a Step>) -> Option<BTreeSet<&'a str>> {
+fn conditions<'a>(step: &'a Work, by_id: &BTreeMap<&str, &'a Work>) -> Option<BTreeSet<&'a str>> {
     let (mut all, mut seen, mut at) = (BTreeSet::new(), BTreeSet::new(), step);
     loop {
         if !seen.insert(&at.id) {
@@ -144,72 +213,9 @@ fn together(a: &Option<BTreeSet<&str>>, b: &Option<BTreeSet<&str>>) -> Together 
     answer
 }
 
-/// Who the model names for each role. Two entries with one `participant` are one doer.
-#[derive(Default)]
-struct Cast {
-    /// A role that needs a person and has only others named for it is here with nobody, which is not the same as not being here.
-    holders: Holders,
-}
-
-impl Cast {
-    fn unfit(&self, role: &str) -> bool {
-        self.holders.get(role).is_some_and(BTreeSet::is_empty)
-    }
-}
-
-/// What an actor says in one field. Only `Said` is ground for an answer; blank is as unclear as what is no text.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Field<'a> {
-    Said(&'a str),
-    Missing,
-    Unclear,
-}
-
-/// The one reader of an actor's fields.
-fn field<'a>(actor: &'a Instance, name: &str) -> Field<'a> {
-    match actor.get_field(name).map(|v| v.as_str().map(str::trim)) {
-        None => Field::Missing,
-        Some(Some(text)) if !text.is_empty() => Field::Said(text),
-        Some(_) => Field::Unclear,
-    }
-}
-
-/// Everybody the model names, or `None` if only one of the entries leaves open who it is, for which role, or whether it is a
-/// person where one is needed: that one may be just who is missing.
-fn cast(graph: &Graph, person_only: &BTreeSet<&str>) -> Option<Cast> {
-    let roles = graph.all_roles();
-    let roles: BTreeSet<&str> = roles.iter().map(|r| r.name()).collect();
-    let mut out = Cast::default();
-    for actor in graph.all_entity_instances() {
-        if actor.entity_type() != "Actor" {
-            continue;
-        }
-        let role = match field(actor, "role") {
-            Field::Said(role) if roles.contains(role) => role,
-            _ => return None,
-        };
-        let who = match field(actor, "participant") {
-            Field::Said(who) => who,
-            Field::Missing => actor.name(),
-            Field::Unclear => return None,
-        };
-        let holders = out.holders.entry(role.to_string()).or_default();
-        if person_only.contains(role) {
-            match field(actor, "substrate") {
-                Field::Said("person") => {}
-                Field::Said("expert" | "program") => continue,
-                _ => return None,
-            }
-        }
-        let who = who.to_lowercase();
-        holders.insert(who.split_whitespace().collect::<Vec<_>>().join(" "));
-    }
-    Some(out)
-}
-
 /// One search over one model, with everything it costs counted.
 struct Search<'a> {
-    holders: &'a Holders,
+    holders: &'a Doers,
     left: usize,
 }
 
@@ -250,6 +256,27 @@ impl Search<'_> {
         }
         self.spend(cost)?;
         Some(near)
+    }
+
+    /// The fewest of these roles that cannot be filled together: without any one of them the others can. All of them when that
+    /// costs too much to say.
+    fn core(&mut self, group: &BTreeSet<String>, edges: &BTreeSet<Edge>) -> BTreeSet<String> {
+        let mut core = group.clone();
+        for role in group {
+            let mut fewer = core.clone();
+            fewer.remove(role);
+            let among: BTreeSet<Edge> = edges
+                .iter()
+                .filter(|(a, b)| fewer.contains(a) && fewer.contains(b))
+                .cloned()
+                .collect();
+            match self.groups(&among) {
+                None => return core,
+                Some(g) if g.iter().any(|(_, fits)| *fits == Some(false)) => core = fewer,
+                Some(_) => {}
+            }
+        }
+        core
     }
 
     /// The groups of roles that are tied together and not simply filled, smallest first, and whether each can be filled so that no
@@ -311,66 +338,138 @@ impl Search<'_> {
     }
 }
 
-/// `blocked`: the codes of everything that blocks the model already, except what this is to decide itself.
-pub(super) fn assess(graph: &Graph, steps: &[Step], blocked: &BTreeSet<&str>) -> Assessment {
-    let mut out = Assessment::default();
-    let checking = |s: &Step| s.kind == "settlement" || s.reviews.is_some() || s.unclear;
-    let why = if !blocked.is_empty() {
-        let codes = blocked.iter().copied().collect::<Vec<_>>().join(", ");
-        Some(format!("the model has to be settled first: {codes}"))
+/// One doer for each role, so that no edge joins one doer to itself. Roles that are hard to fill come first. What comes out was
+/// checked against every edge; `None` where nothing was found within the budget, which says nothing about whether there is one.
+fn staffing(
+    holders: &Doers,
+    edges: &BTreeSet<Edge>,
+    left: &mut usize,
+) -> Option<BTreeMap<String, String>> {
+    let mut near: BTreeMap<&str, BTreeSet<&str>> = holders
+        .keys()
+        .map(|r| (r.as_str(), BTreeSet::new()))
+        .collect();
+    for (a, b) in edges {
+        near.get_mut(a.as_str())?.insert(b);
+        near.get_mut(b.as_str())?.insert(a);
+    }
+    // Whoever has more doers than neighbours can wait until those have somebody.
+    let (mut open, mut later) = (near.clone(), Vec::new());
+    while let Some(role) = open
+        .iter()
+        .find(|(r, n)| holders[**r].len() > n.len())
+        .map(|(r, _)| *r)
+    {
+        *left = left.checked_sub(1 + open.len())?;
+        open.remove(role);
+        open.values_mut().for_each(|n| {
+            n.remove(role);
+        });
+        later.push(role);
+    }
+    let order: Vec<&str> = open
+        .keys()
+        .copied()
+        .chain(later.into_iter().rev())
+        .collect();
+    fn place<'a>(
+        order: &[&'a str],
+        near: &BTreeMap<&'a str, BTreeSet<&'a str>>,
+        holders: &'a Doers,
+        given: &mut BTreeMap<&'a str, &'a str>,
+        left: &mut usize,
+    ) -> Option<bool> {
+        let Some((role, rest)) = order.split_first() else {
+            return Some(true);
+        };
+        for who in &holders[*role] {
+            *left = left.checked_sub(1 + near[role].len())?;
+            if near[role]
+                .iter()
+                .any(|r| given.get(r) == Some(&who.as_str()))
+            {
+                continue;
+            }
+            given.insert(role, who);
+            match place(rest, near, holders, given, left) {
+                Some(false) => given.remove(role),
+                done => return done,
+            };
+        }
+        Some(false)
+    }
+    let mut given = BTreeMap::new();
+    if place(&order, &near, holders, &mut given, left) != Some(true)
+        || edges
+            .iter()
+            .any(|(a, b)| given[a.as_str()] == given[b.as_str()])
+    {
+        return None;
+    }
+    Some(
+        given
+            .into_iter()
+            .map(|(r, w)| (r.to_string(), w.to_string()))
+            .collect(),
+    )
+}
+
+pub fn assess(question: &Question) -> Answer {
+    let steps = &question.work;
+    let mut out = Answer::default();
+    let checking = |s: &Work| s.kind == "settlement" || s.reviews.is_some() || s.unclear;
+    let why = if !question.blocked.is_empty() {
+        let codes: Vec<&str> = question.blocked.iter().map(String::as_str).collect();
+        Some(format!(
+            "the model has to be settled first: {}",
+            codes.join(", ")
+        ))
     } else if steps.len() > MOST_STEPS {
         Some(format!("there are more than {MOST_STEPS} steps"))
     } else {
         None
     };
     if let Some(because) = why {
-        let open = steps
-            .iter()
-            .filter(|s| checking(s))
-            .map(|s| AssignmentCheck {
+        out.checks
+            .extend(steps.iter().filter(|s| checking(s)).map(|s| Check {
                 step: s.id.clone(),
-                namespace: s.namespace.clone(),
                 apart_from: Vec::new(),
                 verdict: Verdict::Open,
                 because: because.clone(),
-            });
-        out.checks.extend(open);
+                may: None,
+            }));
         return out;
     }
-    let person_only: BTreeSet<&str> = steps
-        .iter()
-        .filter(|s| s.requires_person)
-        .filter_map(|s| s.performed_by.as_deref())
-        .collect();
-    let cast = cast(graph, &person_only);
-    let known = cast.is_some();
-    let cast = cast.unwrap_or_default();
-    let holders = &cast.holders;
-    for role in holders.keys().filter(|r| cast.unfit(r)) {
-        out.faults.push((
-            "NO_PERSON_FOR_ROLE",
-            role.clone(),
-            format!("{role} has a step that needs a person, and no person is named for it."),
-        ));
+    let known = question.doers.is_some();
+    let nobody_known = Doers::new();
+    let holders = question.doers.as_ref().unwrap_or(&nobody_known);
+    let unfit = |role: &str| holders.get(role).is_some_and(BTreeSet::is_empty);
+    for role in holders.keys().filter(|r| unfit(r)) {
+        out.faults.push(Fault {
+            code: "NO_PERSON_FOR_ROLE",
+            element: role.clone(),
+            meaning: format!(
+                "{role} has a step that needs a person, and no person is named for it."
+            ),
+        });
     }
-    let by_id: BTreeMap<&str, &Step> = steps.iter().map(|s| (s.id.as_str(), s)).collect();
+    let by_id: BTreeMap<&str, &Work> = steps.iter().map(|s| (s.id.as_str(), s)).collect();
     let when: BTreeMap<&str, Option<BTreeSet<&str>>> = steps
         .iter()
         .map(|s| (s.id.as_str(), conditions(s, &by_id)))
         .collect();
-    let mut edges: BTreeSet<Edge> = graph
-        .all_policies()
+    let mut edges: BTreeSet<Edge> = question
+        .apart
         .iter()
-        .filter_map(|p| separated(&p.tags).ok().flatten())
         .filter(|(a, b)| a != b)
-        .map(|(a, b)| edge(&a, &b))
+        .map(|(a, b)| edge(a, b))
         .collect();
 
     // Two that may have to stay apart. They break nothing, and nothing holds that could not also keep them apart.
     let mut maybe: BTreeSet<Edge> = BTreeSet::new();
 
     // Each check with what it is kept apart from: always for a review, and for a settlement where both can happen in one case.
-    let mut checks: Vec<(&Step, Vec<(&Step, Together)>)> = Vec::new();
+    let mut checks: Vec<(&Work, Vec<(&Work, Together)>)> = Vec::new();
     for check in steps {
         let work: Vec<_> = steps
             .iter()
@@ -424,21 +523,26 @@ pub(super) fn assess(graph: &Graph, steps: &[Step], blocked: &BTreeSet<&str>) ->
     let mut impossible: BTreeSet<String> = BTreeSet::new();
     for (group, fits) in groups.into_iter().flatten() {
         if fits == Some(false) {
-            let roles = group.iter().cloned().collect::<Vec<_>>().join(", ");
+            let mut narrow = Search {
+                holders,
+                left: BUDGET,
+            };
+            let core = narrow.core(&group, &edges);
+            let roles = core.into_iter().collect::<Vec<_>>().join(", ");
             impossible.extend(group.iter().cloned());
-            if group.iter().any(|r| cast.unfit(r)) {
+            if group.iter().any(|r| unfit(r)) {
                 continue; // It has its own gap, which names the one role to do something about.
             }
-            out.faults.push((
-                "NOT_ENOUGH_DIFFERENT_PEOPLE",
-                roles.clone(),
-                format!("Those named for {roles} cannot fill all of these roles: nobody checks or settles what they worked on, and roles kept apart need different people. Name somebody else for one of them."),
-            ));
+            out.faults.push(Fault {
+                code: "NOT_ENOUGH_DIFFERENT_PEOPLE",
+                element: roles.clone(),
+                meaning: format!("Those named for {roles} cannot fill all of these roles: nobody checks or settles what they worked on, and roles kept apart need different people. Name somebody else for one of them."),
+            });
         }
     }
 
     for (check, work) in checks {
-        let same: Vec<&(&Step, Together)> = work
+        let same: Vec<&(&Work, Together)> = work
             .iter()
             .filter(|(w, _)| check.performed_by.is_some() && w.performed_by == check.performed_by)
             .collect();
@@ -455,11 +559,11 @@ pub(super) fn assess(graph: &Graph, steps: &[Step], blocked: &BTreeSet<&str>) ->
             .filter(|w| check.reviews.as_deref() != Some(*w))
             .collect();
         if !settled.is_empty() {
-            out.faults.push((
-                "SETTLES_OWN_WORK",
-                check.id.clone(),
-                format!("{role} does {} and would also settle it in {}, which no naming of people can repair. Give one of them to another role.", settled.join(", "), check.id),
-            ));
+            out.faults.push(Fault {
+                code: "SETTLES_OWN_WORK",
+                element: check.id.clone(),
+                meaning: format!("{role} does {} and would also settle it in {}, which no naming of people can repair. Give one of them to another role.", settled.join(", "), check.id),
+            });
         }
         let around: BTreeSet<&str> = work
             .iter()
@@ -477,7 +581,7 @@ pub(super) fn assess(graph: &Graph, steps: &[Step], blocked: &BTreeSet<&str>) ->
                 Verdict::Broken,
                 format!("{role} does {} as well", own.join(", ")),
             )
-        } else if cast.unfit(role) {
+        } else if unfit(role) {
             (
                 Verdict::Broken,
                 "it needs a person, and none is named for it".to_string(),
@@ -521,13 +625,54 @@ pub(super) fn assess(graph: &Graph, steps: &[Step], blocked: &BTreeSet<&str>) ->
                 "those named can fill every role and stay apart".to_string(),
             )
         };
-        out.checks.push(AssignmentCheck {
+        out.checks.push(Check {
             step: check.id.clone(),
-            namespace: check.namespace.clone(),
             apart_from: work.iter().map(|(w, _)| w.id.clone()).collect(),
             verdict,
             because,
+            may: None,
         });
+    }
+    if !out.faults.is_empty() || out.checks.iter().any(|c| c.verdict == Verdict::Broken) {
+        out.verdict = Verdict::Broken;
+    } else if out.checks.iter().all(|c| c.verdict == Verdict::Holds)
+        && known
+        && nobody.is_empty()
+        && fits
+    {
+        out.verdict = Verdict::Holds;
+        let all: BTreeSet<Edge> = edges.union(&maybe).cloned().collect();
+        let mut left = BUDGET;
+        out.staffing = staffing(holders, &all, &mut left);
+        for check in &mut out.checks {
+            let Some(role) = by_id[check.step.as_str()].performed_by.as_deref() else {
+                continue;
+            };
+            let mut may = BTreeSet::new();
+            for who in &holders[role] {
+                let mut one = holders.clone();
+                one.insert(role.to_string(), BTreeSet::from([who.clone()]));
+                let found = Search {
+                    holders: &one,
+                    left: std::mem::take(&mut left),
+                };
+                let mut found = found;
+                let fits = found.groups(&all).and_then(|g| {
+                    g.into_iter()
+                        .map(|(_, fits)| fits)
+                        .collect::<Option<Vec<bool>>>()
+                });
+                left = found.left;
+                match fits {
+                    Some(fits) if fits.iter().all(|f| *f) => {
+                        may.insert(who.clone());
+                    }
+                    Some(_) => {}
+                    None => return out, // Too much to say who. That it holds stands all the same.
+                }
+            }
+            check.may = Some(may);
+        }
     }
     out
 }

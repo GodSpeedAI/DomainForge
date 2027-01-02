@@ -4,6 +4,7 @@ pub mod authority;
 pub mod contract;
 pub mod envelope;
 pub mod evaluate;
+pub mod feasibility;
 pub mod format;
 pub mod import;
 pub mod normalize;
@@ -63,6 +64,8 @@ pub enum Commands {
     Envelope(envelope::EnvelopeArgs),
     /// Evaluate policies against a facts file with per-binding tri-state results
     Evaluate(evaluate::EvaluateArgs),
+    /// Decide whether the work of an organization can be given out, for a model or for how things stand now
+    Feasibility(feasibility::FeasibilityArgs),
 }
 
 #[derive(ValueEnum, Clone, Debug, Copy)]
