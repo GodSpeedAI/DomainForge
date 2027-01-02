@@ -421,6 +421,40 @@ fn verification_contract_is_a_valid_work_request() {
     }
 }
 
+/// Whether work can be given out is an obligation like any other, with what the model alone decides about it.
+#[test]
+fn verification_contract_says_whether_work_can_be_given_out() {
+    let model = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../fixtures/institution/conformance/organization.sea");
+    let output = domainforge(&[
+        "envelope",
+        "--emit",
+        "verification-contract",
+        &model.to_string_lossy(),
+    ]);
+    let envelope: Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    let all = envelope["extensions"]["domainforge"]["obligations"]
+        .as_array()
+        .unwrap();
+    let mut said: Vec<String> = all
+        .iter()
+        .filter(|o| !o["determination"].is_null())
+        .map(|o| {
+            let d = &o["determination"];
+            format!("{} {} {}", d["step"], d["verdict"], d["apart_from"])
+        })
+        .collect();
+    said.sort();
+    assert_eq!(
+        said,
+        [
+            r#""check" "holds" ["make"]"#,
+            r#""close" "holds" ["freight","make"]"#,
+            r#""sign" "holds" ["freight","make"]"#,
+        ]
+    );
+}
+
 #[test]
 fn verification_contract_outer_varies_inner_stable() {
     for model in VALID_MODELS {

@@ -20,6 +20,9 @@ use crate::projection::sink::ArtifactSink;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod assignment;
+pub use assignment::{AssignmentCheck, Verdict};
+
 pub const INSTITUTION_FILE: &str = "institution.json";
 pub const EVENT_MAP_FILE: &str = "event-map.json";
 pub const INSTITUTION_SCHEMA: &str = "domainforge-institution/v1";
@@ -56,6 +59,19 @@ pub fn project_institution_in_memory(
     };
     emit(graph, world_ref, &mut sink)?;
     Ok(map)
+}
+
+/// Every step that checks or settles, and whether somebody without a hand in that work can do it.
+pub fn assignment_checks(graph: &Graph) -> Result<Vec<AssignmentCheck>, String> {
+    let mut steps = Vec::new();
+    for flow in &collect_flows(graph)? {
+        if flow.annotations.contains_key("interaction") {
+            let id = text(flow, "interaction").unwrap_or_else(|| flow.resource.clone());
+            steps.push(read_step(id, flow, &mut Gaps::default()));
+        }
+    }
+    steps.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(assignment::assess(graph, &steps).checks)
 }
 
 struct Step {
@@ -444,6 +460,9 @@ fn build(graph: &Graph, world_ref: &str) -> Result<(Value, Value), String> {
         .map(|r| r.name().to_string())
         .collect();
     check_steps(&steps, &role_names, &mut gaps);
+    for (code, element, meaning) in assignment::assess(graph, &steps).faults {
+        gaps.add(code, &element, true, meaning);
+    }
     let all_roles = graph.all_roles();
     named_twice("roles", all_roles.iter().map(|r| r.name()), &mut gaps);
 
