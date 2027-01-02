@@ -4,12 +4,11 @@
 //! The rule is the one the runtime judges a finished case by: a settlement is kept apart from every `work` step, a review from the
 //! step it reviews, and a `separates:A|B` rule keeps its two roles apart. One role is held by one doer at a time.
 //!
-//! Three answers, and never a guess. Nothing firm is ever drawn from something unclear, and no entry is passed over:
+//! Three answers, and never a guess. Nothing firm is ever drawn from something unclear:
+//! - While anything else blocks the model, every answer is `Open`. What blocks it may be the very thing that decides, and no list
+//!   of the gaps that matter here has to be kept.
 //! - Who does what is read whole or not at all (`cast`). One entry that cannot be read for certain leaves every answer that
 //!   depends on people `Open`.
-//! - Only steps and conditions that are clear tie two roles together. What is unclear can add ties and never take one away, and
-//!   more ties never make an impossible group possible, so `Broken` stays true whatever the unclear steps turn out to be.
-//! - A model that is blocked for any reason holds nothing (`settle`).
 //!
 //! `no_firm_answer_changes_when_the_unclear_is_filled_in` tests this by filling in every unclear spot in every way.
 
@@ -104,7 +103,7 @@ fn surely_differ(v: &str, w: &str) -> bool {
 fn conditions<'a>(step: &'a Step, by_id: &BTreeMap<&str, &'a Step>) -> Option<BTreeSet<&'a str>> {
     let (mut all, mut seen, mut at) = (BTreeSet::new(), BTreeSet::new(), step);
     loop {
-        if at.unclear || !seen.insert(&at.id) {
+        if !seen.insert(&at.id) {
             return None;
         }
         all.extend(at.when.as_deref());
@@ -312,23 +311,35 @@ impl Search<'_> {
     }
 }
 
-/// Nothing holds in a model that is blocked for another reason: what blocks it may be the very thing that decides.
-pub(super) fn settle(checks: &mut [AssignmentCheck], blocking: &BTreeSet<&str>) {
-    if blocking.is_empty() {
-        return;
-    }
-    let codes = blocking.iter().copied().collect::<Vec<_>>().join(", ");
-    for c in checks.iter_mut().filter(|c| c.verdict == Verdict::Holds) {
-        c.verdict = Verdict::Open;
-        c.because = format!("the model is not settled: {codes}");
-    }
-}
-
-pub(super) fn assess(graph: &Graph, steps: &[Step]) -> Assessment {
+/// `blocked`: the codes of everything that blocks the model already, except what this is to decide itself.
+pub(super) fn assess(graph: &Graph, steps: &[Step], blocked: &BTreeSet<&str>) -> Assessment {
     let mut out = Assessment::default();
+    let checking = |s: &Step| s.kind == "settlement" || s.reviews.is_some() || s.unclear;
+    let why = if !blocked.is_empty() {
+        let codes = blocked.iter().copied().collect::<Vec<_>>().join(", ");
+        Some(format!("the model has to be settled first: {codes}"))
+    } else if steps.len() > MOST_STEPS {
+        Some(format!("there are more than {MOST_STEPS} steps"))
+    } else {
+        None
+    };
+    if let Some(because) = why {
+        let open = steps
+            .iter()
+            .filter(|s| checking(s))
+            .map(|s| AssignmentCheck {
+                step: s.id.clone(),
+                namespace: s.namespace.clone(),
+                apart_from: Vec::new(),
+                verdict: Verdict::Open,
+                because: because.clone(),
+            });
+        out.checks.extend(open);
+        return out;
+    }
     let person_only: BTreeSet<&str> = steps
         .iter()
-        .filter(|s| s.requires_person && !s.unclear)
+        .filter(|s| s.requires_person)
         .filter_map(|s| s.performed_by.as_deref())
         .collect();
     let cast = cast(graph, &person_only);
@@ -341,22 +352,6 @@ pub(super) fn assess(graph: &Graph, steps: &[Step]) -> Assessment {
             role.clone(),
             format!("{role} has a step that needs a person, and no person is named for it."),
         ));
-    }
-    let checking = |s: &Step| s.kind == "settlement" || s.reviews.is_some() || s.unclear;
-    if steps.len() > MOST_STEPS {
-        out.checks.extend(
-            steps
-                .iter()
-                .filter(|s| checking(s))
-                .map(|s| AssignmentCheck {
-                    step: s.id.clone(),
-                    namespace: s.namespace.clone(),
-                    apart_from: Vec::new(),
-                    verdict: Verdict::Open,
-                    because: format!("there are more than {MOST_STEPS} steps"),
-                }),
-        );
-        return out;
     }
     let by_id: BTreeMap<&str, &Step> = steps.iter().map(|s| (s.id.as_str(), s)).collect();
     let when: BTreeMap<&str, Option<BTreeSet<&str>>> = steps
@@ -378,11 +373,7 @@ pub(super) fn assess(graph: &Graph, steps: &[Step]) -> Assessment {
             .iter()
             .filter(|w| w.id != check.id)
             .filter_map(|w| {
-                if check.unclear || w.unclear {
-                    // Either may turn out to be a check, or work, or neither.
-                    (checking(check) && (w.unclear || w.kind == "work"))
-                        .then_some((w, Together::Unknown))
-                } else if check.reviews.as_ref() == Some(&w.id) {
+                if check.reviews.as_ref() == Some(&w.id) {
                     Some((w, Together::Yes))
                 } else if check.kind == "settlement" && w.kind == "work" {
                     Some((w, together(&when[check.id.as_str()], &when[w.id.as_str()])))
@@ -468,12 +459,12 @@ pub(super) fn assess(graph: &Graph, steps: &[Step]) -> Assessment {
                 Verdict::Broken,
                 format!("{role} does {} as well", own.join(", ")),
             )
-        } else if !check.unclear && cast.unfit(role) {
+        } else if cast.unfit(role) {
             (
                 Verdict::Broken,
                 "it needs a person, and none is named for it".to_string(),
             )
-        } else if !check.unclear && impossible.contains(role) {
+        } else if impossible.contains(role) {
             (
                 Verdict::Broken,
                 "the people named cannot fill this role and those it is kept apart from"
@@ -482,11 +473,6 @@ pub(super) fn assess(graph: &Graph, steps: &[Step]) -> Assessment {
         } else if check.performed_by.is_none() || work.iter().any(|(w, _)| w.performed_by.is_none())
         {
             (Verdict::Open, "a step has no role yet".to_string())
-        } else if check.unclear {
-            (
-                Verdict::Open,
-                "the step itself cannot be read for certain".to_string(),
-            )
         } else if work.iter().any(|(_, t)| *t == Together::Unknown) {
             (
                 Verdict::Open,

@@ -473,7 +473,7 @@ fn no_firm_answer_changes_when_the_unclear_is_filled_in() {
         let kinds: Vec<Spot> = (0..9 + actors * 3)
             .map(|i| match (i < 9, i % 3) {
                 (true, 0) => Spot {
-                    unclear: "B",
+                    unclear: "TBD",
                     may_be: ROLE,
                 },
                 (true, 1) => Spot {
@@ -517,10 +517,7 @@ fn no_firm_answer_changes_when_the_unclear_is_filled_in() {
         } else {
             words[2]
         };
-        let mut holes: Vec<usize> = (0..1 + next(3))
-            .map(|_| next(words.len()))
-            .filter(|i| *i >= 9 || i % 3 > 0)
-            .collect();
+        let mut holes: Vec<usize> = (0..1 + next(3)).map(|_| next(words.len())).collect();
         holes.sort_unstable();
         holes.dedup();
         let answers = |w: &[&str]| {
@@ -568,4 +565,55 @@ fn no_firm_answer_changes_when_the_unclear_is_filled_in() {
         seen[Verdict::Broken as usize] > 20 && seen[Verdict::Open as usize] > 20,
         "{seen:?}"
     );
+}
+
+/// Two steps under one name, a role that is not declared, and anything else that blocks: nothing firm is said about any step.
+#[test]
+fn a_model_that_is_blocked_for_another_reason_says_nothing_firm() {
+    let twice = [
+        ("make", "A", "work", "@when \"risk = low\""),
+        ("close", "A", "settlement", "@when \"risk = high\""),
+        ("close", "B", "settlement", "@when \"risk = low\""),
+    ];
+    let undeclared = [
+        ("make", "TBD", "work", ""),
+        ("close", "TBD", "settlement", ""),
+    ];
+    for (steps, code) in [
+        (&twice[..], "STEP_TWICE"),
+        (&undeclared[..], "UNKNOWN_ROLE"),
+    ] {
+        let g = graph(steps, &[], &[("A", "Ann", "person"), ("B", "Bo", "person")]);
+        let all = assignment_checks(&g).unwrap();
+        assert!(
+            all.iter()
+                .all(|c| c.verdict == Verdict::Open && c.because.contains(code)),
+            "{all:?}"
+        );
+        assert!(blocks(&g).iter().all(|b| b == code), "{:?}", blocks(&g));
+    }
+    // To review one's own step is clear, and stays a firm no.
+    let g = graph(
+        &[WORK, ("check", "A", "review", "@reviews \"make\"")],
+        &[],
+        &[],
+    );
+    assert_eq!(verdict(&g, "check"), Verdict::Broken);
+}
+
+/// What the parser drops nobody can find unclear, so a second annotation of one name is refused on every declaration that has them.
+#[test]
+fn an_annotation_that_is_written_twice_is_refused() {
+    let flow = |more: &str| {
+        format!("entity \"U\"\nresource \"R\"\nflow \"R\"\n @interaction \"close\"\n @performed_by \"A\"\n {more}\n from \"U\" to \"U\"\n quantity 1\n")
+    };
+    parse_to_graph(&flow("@kind \"work\"")).unwrap();
+    for more in [
+        "@performed_by \"B\"",
+        "@Performed_By \"B\"",
+        "@interaction \"other\"",
+    ] {
+        let e = parse_to_graph(&flow(more)).unwrap_err().to_string();
+        assert!(e.contains("Duplicate annotation"), "{more}: {e}");
+    }
 }

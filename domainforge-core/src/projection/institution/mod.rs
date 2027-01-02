@@ -79,7 +79,7 @@ struct Built {
 
 struct Step {
     id: String,
-    /// Something about it could not be read, or is missing. What the rest says is then no ground for deciding anything.
+    /// Something about it could not be read, or is missing: it may be a check. Used only to list it as one.
     unclear: bool,
     /// Where the step's result is declared.
     namespace: String,
@@ -469,10 +469,6 @@ fn build(graph: &Graph, world_ref: &str) -> Result<Built, String> {
         .map(|r| r.name().to_string())
         .collect();
     check_steps(&steps, &role_names, &mut gaps);
-    let assignment::Assessment { mut checks, faults } = assignment::assess(graph, &steps);
-    for (code, element, meaning) in faults {
-        gaps.add(code, &element, true, meaning);
-    }
     let all_roles = graph.all_roles();
     named_twice("roles", all_roles.iter().map(|r| r.name()), &mut gaps);
 
@@ -1021,6 +1017,24 @@ fn build(graph: &Graph, world_ref: &str) -> Result<Built, String> {
         .collect();
     measures.sort_by_key(|m| m["name"].to_string());
 
+    // Last, when everything that can block the model is known. A review of one's own step is a clear answer, not an unclear model.
+    let blocked = gaps.0.iter().filter(|g| g["blocks"] == true);
+    let blocked = blocked
+        .filter_map(|g| g["code"].as_str())
+        .filter(|code| *code != "SELF_REVIEW")
+        .collect();
+    let assignment::Assessment { mut checks, faults } = assignment::assess(graph, &steps, &blocked);
+    for (code, element, meaning) in faults {
+        gaps.add(code, &element, true, meaning);
+    }
+    // Nothing holds in a model that is blocked, whatever blocks it.
+    if let Some(gap) = gaps.0.iter().find(|g| g["blocks"] == true) {
+        for c in checks.iter_mut().filter(|c| c.verdict == Verdict::Holds) {
+            c.verdict = Verdict::Open;
+            c.because = format!("the model has to be settled first: {}", gap["code"]);
+        }
+    }
+
     let institution = json!({
         "schema_version": INSTITUTION_SCHEMA, "status": "proposed",
         "namespace": namespace, "world_ref": world_ref,
@@ -1050,11 +1064,6 @@ fn build(graph: &Graph, world_ref: &str) -> Result<Built, String> {
             json!({"semantic_ref": semantic_ref, "declaration_key": key, "kind": kind})
         }).collect::<Vec<_>>(),
     });
-    let blocking = gaps.0.iter().filter(|g| g["blocks"] == true);
-    assignment::settle(
-        &mut checks,
-        &blocking.filter_map(|g| g["code"].as_str()).collect(),
-    );
     Ok(Built {
         institution,
         events,

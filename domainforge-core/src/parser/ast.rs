@@ -1259,7 +1259,11 @@ fn parse_entity(pair: Pair<Rule>) -> ParseResult<AstNode> {
                         } else {
                             target_name
                         };
-                        annotations.insert("replaces".to_string(), JsonValue::String(value));
+                        once(
+                            &mut annotations,
+                            "replaces".to_string(),
+                            JsonValue::String(value),
+                        )?;
                     }
                     Rule::ea_changes => {
                         let array_pair = annotation_inner.next().ok_or_else(|| {
@@ -1269,10 +1273,11 @@ fn parse_entity(pair: Pair<Rule>) -> ParseResult<AstNode> {
                         for item in array_pair.into_inner() {
                             changes.push(parse_string_literal(item)?);
                         }
-                        annotations.insert(
+                        once(
+                            &mut annotations,
                             "changes".to_string(),
                             JsonValue::Array(changes.into_iter().map(JsonValue::String).collect()),
-                        );
+                        )?;
                     }
                     Rule::identifier => {
                         let key = parse_identifier(key_pair)?.to_lowercase();
@@ -1280,7 +1285,7 @@ fn parse_entity(pair: Pair<Rule>) -> ParseResult<AstNode> {
                             ParseError::GrammarError("Expected annotation value".to_string())
                         })?;
                         let value = parse_annotation_value(value_pair)?;
-                        annotations.insert(key, value);
+                        once(&mut annotations, key, value)?;
                     }
                     _ => {
                         return Err(ParseError::GrammarError(format!(
@@ -1416,7 +1421,11 @@ fn parse_resource(pair: Pair<Rule>) -> ParseResult<AstNode> {
                         } else {
                             target_name
                         };
-                        annotations.insert("replaces".to_string(), JsonValue::String(value));
+                        once(
+                            &mut annotations,
+                            "replaces".to_string(),
+                            JsonValue::String(value),
+                        )?;
                     }
                     Rule::ea_changes => {
                         let array_pair = annotation_inner.next().ok_or_else(|| {
@@ -1426,10 +1435,11 @@ fn parse_resource(pair: Pair<Rule>) -> ParseResult<AstNode> {
                         for item in array_pair.into_inner() {
                             changes.push(parse_string_literal(item)?);
                         }
-                        annotations.insert(
+                        once(
+                            &mut annotations,
                             "changes".to_string(),
                             JsonValue::Array(changes.into_iter().map(JsonValue::String).collect()),
-                        );
+                        )?;
                     }
                     Rule::identifier => {
                         let key = parse_identifier(key_pair)?.to_lowercase();
@@ -1437,7 +1447,7 @@ fn parse_resource(pair: Pair<Rule>) -> ParseResult<AstNode> {
                             ParseError::GrammarError("Expected annotation value".to_string())
                         })?;
                         let value = parse_annotation_value(value_pair)?;
-                        annotations.insert(key, value);
+                        once(&mut annotations, key, value)?;
                     }
                     _ => {
                         return Err(ParseError::GrammarError(format!(
@@ -1515,7 +1525,11 @@ fn parse_flow(pair: Pair<Rule>) -> ParseResult<AstNode> {
                         } else {
                             target_name
                         };
-                        annotations.insert("replaces".to_string(), JsonValue::String(value));
+                        once(
+                            &mut annotations,
+                            "replaces".to_string(),
+                            JsonValue::String(value),
+                        )?;
                     }
                     Rule::ea_changes => {
                         let array_pair = annotation_inner.next().ok_or_else(|| {
@@ -1525,10 +1539,11 @@ fn parse_flow(pair: Pair<Rule>) -> ParseResult<AstNode> {
                         for item in array_pair.into_inner() {
                             changes.push(parse_string_literal(item)?);
                         }
-                        annotations.insert(
+                        once(
+                            &mut annotations,
                             "changes".to_string(),
                             JsonValue::Array(changes.into_iter().map(JsonValue::String).collect()),
-                        );
+                        )?;
                     }
                     Rule::identifier => {
                         let key = parse_identifier(key_pair)?.to_lowercase();
@@ -1536,7 +1551,7 @@ fn parse_flow(pair: Pair<Rule>) -> ParseResult<AstNode> {
                             ParseError::GrammarError("Expected annotation value".to_string())
                         })?;
                         let value = parse_annotation_value(value_pair)?;
-                        annotations.insert(key, value);
+                        once(&mut annotations, key, value)?;
                     }
                     _ => {
                         return Err(ParseError::GrammarError(format!(
@@ -1562,7 +1577,7 @@ fn parse_flow(pair: Pair<Rule>) -> ParseResult<AstNode> {
             | Rule::string_literal => {
                 if let Some(key) = pending_annotation_key.take() {
                     let value = parse_annotation_value(part)?;
-                    annotations.insert(key, value);
+                    once(&mut annotations, key, value)?;
                     continue;
                 }
 
@@ -1824,6 +1839,22 @@ fn parse_policy(pair: Pair<Rule>) -> ParseResult<AstNode> {
     Err(ParseError::GrammarError(
         "Policy missing expression".to_string(),
     ))
+}
+
+/// An annotation stands once on a declaration. Keeping only the last of two would hide what the first one says.
+fn once(
+    annotations: &mut HashMap<String, JsonValue>,
+    key: impl Into<String>,
+    value: JsonValue,
+) -> ParseResult<()> {
+    let key = key.into();
+    if annotations.contains_key(&key) {
+        return Err(ParseError::GrammarError(format!(
+            "Duplicate annotation '@{key}' on the same declaration"
+        )));
+    }
+    annotations.insert(key, value);
+    Ok(())
 }
 
 fn parse_policy_annotation(pair: Pair<Rule>, metadata: &mut PolicyMetadata) -> ParseResult<()> {
