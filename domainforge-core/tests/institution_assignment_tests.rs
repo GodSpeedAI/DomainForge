@@ -137,7 +137,15 @@ fn conditions_count_only_where_they_are_sure() {
         )
     };
     let (low, high) = ("@when \"risk = low\"", "@when \"risk = high\"");
-    assert_eq!(verdict(&with(low, high), "close"), Verdict::Holds);
+    // One person may do both, since they never meet in one case. Who that is has to be named before it holds.
+    assert_eq!(verdict(&with(low, high), "close"), Verdict::Open);
+    assert!(blocks(&with(low, high)).is_empty());
+    let steps = [
+        ("make", "A", "work", low),
+        ("close", "A", "settlement", high),
+    ];
+    let named = graph(&steps, &[], &[("A", "Ann", "person")]);
+    assert_eq!(verdict(&named, "close"), Verdict::Holds);
     for (a, b) in [(low, ""), (low, low), (low, "@when \"size > 3\"")] {
         assert_eq!(verdict(&with(a, b), "close"), Verdict::Broken, "{a} {b}");
     }
@@ -228,4 +236,146 @@ fn too_many_ways_to_try_is_open_and_never_a_refusal() {
     let g = parse_to_graph(&s).unwrap();
     assert_eq!(verdict(&g, "s0"), Verdict::Open);
     assert!(blocks(&g).is_empty());
+}
+
+/// What the model leaves unclear is never ground for an answer, and no answer contradicts the manifest.
+#[test]
+fn what_cannot_be_read_for_certain_is_open() {
+    let same = |work: &str, close: &str| {
+        graph(
+            &[
+                ("make", "A", "work", work),
+                ("close", "A", "settlement", close),
+            ],
+            &[],
+            &[],
+        )
+    };
+    let open = [
+        // One value in two spellings, by the meaning EGM.md gives a condition.
+        ("@when \"grade = élevé\"", "@when \"grade = ÉLEVÉ\""),
+        ("@when \"ok = true\"", "@when \"ok = yes\""),
+        // Two conditions in one, a list where a text belongs, a kind that is no text.
+        (
+            "@when \"risk = low and urgent = yes\"",
+            "@when \"risk = high\"",
+        ),
+        ("@when \"risk = low\"", "@when [\"risk = high\"]"),
+        ("@requires \"robot\"", ""),
+    ];
+    for (a, b) in open {
+        assert_eq!(verdict(&same(a, b), "close"), Verdict::Open, "{a} {b}");
+    }
+    // The same condition written with other spaces and capitals is the same condition.
+    let g = same("@when \"grade = high\"", "@when \"grade = ' HIGH '\"");
+    assert_ne!(verdict(&g, "close"), Verdict::Holds);
+    let kind = graph(&[WORK, ("close", "A", "settle", "")], &[], &[]);
+    assert_eq!(verdict(&kind, "close"), Verdict::Open);
+}
+
+#[test]
+fn a_person_is_needed_and_has_to_be_named_as_one() {
+    let close = ("close", "B", "settlement", "@requires \"person\"");
+    let mut s = String::from("@namespace \"org\"\n@version \"1.0.0\"\n@owner \"t\"\nentity \"Unit\"\nentity \"Actor\"\nrole \"B\"\nrole_binding \"B\" for \"Unit\"\nresource \"R\"\nflow \"R\"\n @interaction \"close\"\n @performed_by \"B\"\n @kind \"settlement\"\n @requires \"person\"\n @basis \"declared\"\n @source [\"T#1\"]\n from \"Unit\" to \"Unit\"\n quantity 1\n");
+    s += "instance b of \"Actor\" { role: \"B\", participant: \"Bot\" }\n";
+    let g = parse_to_graph(&s).unwrap();
+    assert_eq!(verdict(&g, "close"), Verdict::Open);
+    // No work in the model at all, and still nobody who could do this step.
+    let g = graph(&[close], &[], &[("B", "Bot", "expert")]);
+    assert_eq!(verdict(&g, "close"), Verdict::Broken);
+    assert_eq!(blocks(&g), ["NO_PERSON_FOR_ROLE"]);
+}
+
+/// Models put together from good, bad and unclear parts. Nothing holds in a model that is blocked, and a fault always blocks.
+#[test]
+fn the_contract_never_contradicts_the_manifest() {
+    let extra = [
+        "",
+        "@when \"risk = low\"",
+        "@when \"risk = HIGH\"",
+        "@when \"a b\"",
+        "@when [\"x = 1\"]",
+        "@requires \"person\"",
+        "@requires \"robot\"",
+        "@reviews \"s0\"",
+        "@reviews \"nowhere\"",
+    ];
+    let (kinds, roles) = (
+        ["work", "settlement", "review", "decision", "nonsense"],
+        ["A", "B", "C", "D", "E"],
+    );
+    let (mut n, mut seen) = (7u64, [0usize; 3]);
+    let mut next = |most: usize| {
+        n = n
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (n >> 33) as usize % most
+    };
+    for _ in 0..1_500 {
+        let ids = ["s0", "s1", "s2"];
+        let steps: Vec<Row> = ids
+            .iter()
+            .map(|id| {
+                let usual = next(3) > 0;
+                (
+                    *id,
+                    roles[next(if usual { 4 } else { 5 })],
+                    kinds[next(if usual { 2 } else { 5 })],
+                    extra[if usual { next(3) } else { next(9) }],
+                )
+            })
+            .collect();
+        let actors: Vec<_> = (0..next(7))
+            .map(|_| {
+                (
+                    roles[next(4)],
+                    ["Ann", "Bo", "ann"][next(3)],
+                    ["person", "person", "expert"][next(3)],
+                )
+            })
+            .collect();
+        let g = graph(&steps, &[("C", "D")], &actors);
+        let (all, blocked) = (assignment_checks(&g).unwrap(), blocks(&g));
+        for c in all {
+            match c.verdict {
+                Verdict::Holds => assert!(blocked.is_empty(), "{steps:?} {actors:?} {blocked:?}"),
+                Verdict::Broken => assert!(!blocked.is_empty(), "{steps:?} {actors:?} {c:?}"),
+                Verdict::Open => {}
+            }
+            seen[c.verdict as usize] += 1;
+        }
+    }
+    assert!(
+        seen.iter().all(|n| *n > 20),
+        "every answer has to occur: {seen:?}"
+    );
+}
+
+/// Seven roles that cannot be filled, and many rules beside them: what it costs does not grow with the rest of the model.
+#[test]
+fn a_large_model_is_answered_in_time() {
+    let mut s = String::from("@namespace \"org\"\n@version \"1.0.0\"\n@owner \"t\"\nentity \"Unit\"\nentity \"Actor\"\nresource \"R\"\nflow \"R\"\n @interaction \"close\"\n @performed_by \"K0\"\n @kind \"settlement\"\n @basis \"declared\"\n @source [\"T#1\"]\n from \"Unit\" to \"Unit\"\n quantity 1\n");
+    let mut rule = 0;
+    let mut pair = |s: &mut String, a: String, b: String| {
+        rule += 1;
+        *s += &format!("policy apart_{rule} per constraint obligation priority 1\n @tags [\"separates:{a}|{b}\"]\n as: 1 = 1\n");
+    };
+    for r in 0..7 {
+        s += &format!("role \"K{r}\"\nrole_binding \"K{r}\" for \"Unit\"\n");
+        for p in 0..6 {
+            s += &format!("instance k_{r}_{p} of \"Actor\" {{ role: \"K{r}\", participant: \"P{p}\", substrate: \"person\" }}\n");
+        }
+        (0..r).for_each(|o| pair(&mut s, format!("K{o}"), format!("K{r}")));
+    }
+    for m in 0..300 {
+        for side in ["X", "Y"] {
+            s += &format!("role \"{side}{m}\"\nrole_binding \"{side}{m}\" for \"Unit\"\ninstance {side}_{m} of \"Actor\" {{ role: \"{side}{m}\", participant: \"{side}{m}\", substrate: \"person\" }}\n");
+        }
+        pair(&mut s, format!("X{m}"), format!("Y{m}"));
+    }
+    let g = parse_to_graph(&s).unwrap();
+    let start = std::time::Instant::now();
+    let found = blocks(&g);
+    assert_eq!(found, ["NOT_ENOUGH_DIFFERENT_PEOPLE"]);
+    assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
 }

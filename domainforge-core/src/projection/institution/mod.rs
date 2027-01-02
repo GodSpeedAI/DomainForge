@@ -36,7 +36,11 @@ pub fn emit(
     world_ref: &str,
     sink: &mut ArtifactSink,
 ) -> Result<Vec<String>, String> {
-    let (institution, events) = build(graph, world_ref)?;
+    let Built {
+        institution,
+        events,
+        ..
+    } = build(graph, world_ref)?;
     let text = |value: &Value| {
         let text = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
         Ok::<_, String>(format!("{text}\n"))
@@ -61,21 +65,22 @@ pub fn project_institution_in_memory(
     Ok(map)
 }
 
-/// Every step that checks or settles, and whether somebody without a hand in that work can do it.
+/// Every step that checks or settles, and whether somebody without a hand in that work can do it. It comes out of the same reading
+/// as the manifest and its gaps.
 pub fn assignment_checks(graph: &Graph) -> Result<Vec<AssignmentCheck>, String> {
-    let mut steps = Vec::new();
-    for flow in &collect_flows(graph)? {
-        if flow.annotations.contains_key("interaction") {
-            let id = text(flow, "interaction").unwrap_or_else(|| flow.resource.clone());
-            steps.push(read_step(id, flow, &mut Gaps::default()));
-        }
-    }
-    steps.sort_by(|a, b| a.id.cmp(&b.id));
-    Ok(assignment::assess(graph, &steps).checks)
+    Ok(build(graph, "")?.checks)
+}
+
+struct Built {
+    institution: Value,
+    events: Value,
+    checks: Vec<AssignmentCheck>,
 }
 
 struct Step {
     id: String,
+    /// Something about it could not be read, or is missing. What the rest says is then no ground for deciding anything.
+    unclear: bool,
     /// Where the step's result is declared.
     namespace: String,
     resource: String,
@@ -251,6 +256,7 @@ fn read_step(id: String, flow: &ResolvedFlow, gaps: &mut Gaps) -> Step {
         );
     }
     Step {
+        unclear: false,
         namespace: flow.resource_namespace.clone(),
         resource: flow.resource.clone(),
         from: flow.from.clone(),
@@ -421,7 +427,7 @@ fn named_twice<'a>(kind: &str, names: impl Iterator<Item = &'a str>, gaps: &mut 
     }
 }
 
-fn build(graph: &Graph, world_ref: &str) -> Result<(Value, Value), String> {
+fn build(graph: &Graph, world_ref: &str) -> Result<Built, String> {
     let mut gaps = Gaps::default();
     let concept = |ns: &str, name: &str| {
         (
@@ -437,7 +443,10 @@ fn build(graph: &Graph, world_ref: &str) -> Result<(Value, Value), String> {
         let is_interaction = flow.annotations.contains_key("interaction");
         if is_interaction {
             let id = text(flow, "interaction").unwrap_or_else(|| flow.resource.clone());
-            steps.push(read_step(id, flow, &mut gaps));
+            let before = gaps.0.len();
+            let mut step = read_step(id, flow, &mut gaps);
+            step.unclear = gaps.0[before..].iter().any(|g| g["blocks"] == true);
+            steps.push(step);
         }
         if let Some(kind) = text(flow, "relation") {
             flow_relations.push((
@@ -460,7 +469,8 @@ fn build(graph: &Graph, world_ref: &str) -> Result<(Value, Value), String> {
         .map(|r| r.name().to_string())
         .collect();
     check_steps(&steps, &role_names, &mut gaps);
-    for (code, element, meaning) in assignment::assess(graph, &steps).faults {
+    let assignment::Assessment { mut checks, faults } = assignment::assess(graph, &steps);
+    for (code, element, meaning) in faults {
         gaps.add(code, &element, true, meaning);
     }
     let all_roles = graph.all_roles();
@@ -1026,7 +1036,7 @@ fn build(graph: &Graph, world_ref: &str) -> Result<(Value, Value), String> {
         "duties": duties,
         "commitments": commitments,
         "evidence_rules": evidence_rules,
-        "gaps": gaps.0,
+        "gaps": &gaps.0,
         "not_carried": {"flows_without_interaction": other_flows},
     });
     let events = json!({
@@ -1040,7 +1050,16 @@ fn build(graph: &Graph, world_ref: &str) -> Result<(Value, Value), String> {
             json!({"semantic_ref": semantic_ref, "declaration_key": key, "kind": kind})
         }).collect::<Vec<_>>(),
     });
-    Ok((institution, events))
+    let blocking = gaps.0.iter().filter(|g| g["blocks"] == true);
+    assignment::settle(
+        &mut checks,
+        &blocking.filter_map(|g| g["code"].as_str()).collect(),
+    );
+    Ok(Built {
+        institution,
+        events,
+        checks,
+    })
 }
 
 /// The namespace of the entry file: the one every imported namespace extends, else the first.
