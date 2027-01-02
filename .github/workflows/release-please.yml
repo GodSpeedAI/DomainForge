@@ -5,27 +5,95 @@ name: Release Please
 on:
   push:
     branches: [main]
+  # Releases what was merged and has no tag yet. Start it from a branch that stands at the release commit; main will do while that is its newest.
+  workflow_dispatch:
+    inputs:
+      override_reason:
+        description: "Owner only: why this is published although its checks did not pass. The run then waits for the owner's approval."
+        required: false
+        type: string
+        default: ""
 
 concurrency:
-  group: release-please
+  # A run of its own for every commit: of those that wait in one group GitHub keeps only the last, and a release would be skipped.
+  group: release-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: false
 
 permissions:
-  contents: write
-  pull-requests: write
-  actions: write # start deploy.yml for the new tag
+  contents: read
 
 jobs:
+  # Keeps the release pull request up to date. It tags and publishes nothing.
   release-please:
     name: Release Please
+    # One at a time: two at once would work on the same pull request.
+    concurrency:
+      group: release-please
+      cancel-in-progress: false
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
     steps:
+      - uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071
+        with:
+          token: ${{ github.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+          skip-github-release: true
+
+  # Nothing is published without a yes about the exact commit (GodSpeedAI/SEA-Forge#361).
+  evidence:
+    name: evidence (the release commit passed its checks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    # Overriding needs the owner's approval of this run, in this environment.
+    environment: ${{ inputs.override_reason != '' && 'release-override' || '' }}
+    permissions:
+      contents: read
+      checks: read
+      actions: read
+      issues: read
+      pull-requests: read
+    outputs:
+      commit: ${{ steps.verified.outputs.commit }}
+    steps:
+      - id: verified
+        uses: GodSpeedAI/SEA-Forge/.github/actions/verified-commit@27d0d5d2e2415d53f083ef0d9466a7980d9ad938
+        with:
+          pending-release: "true"
+          wait-minutes: "90"
+          override-reason: ${{ inputs.override_reason }}
+
+  release:
+    name: Tag and release page
+    needs: evidence
+    # Only the release commit's own run releases it, so what is built, signed and recorded is that commit. To try again, run that run again.
+    if: needs.evidence.outputs.commit != '' && needs.evidence.outputs.commit == github.sha
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write # start deploy.yml for the new tag
+      checks: read
+      issues: read
+    steps:
+      # Asked again at the last moment: a job that is run again keeps the old answer of the job before it.
+      - name: It is still this commit that waits for its tag
+        uses: GodSpeedAI/SEA-Forge/.github/actions/verified-commit@27d0d5d2e2415d53f083ef0d9466a7980d9ad938
+        with:
+          pending-release: "true"
+          expect: ${{ needs.evidence.outputs.commit }}
+          override-reason: ${{ inputs.override_reason }}
+          artifact: release-evidence-at-the-tag
+
       - id: release
         uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071
         with:
           token: ${{ github.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+          skip-github-pull-request: true
 
       - name: Normalize GitHub Release title to tag
         if: ${{ steps.release.outputs.release_created == 'true' }}

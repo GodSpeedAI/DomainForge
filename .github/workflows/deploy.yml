@@ -15,6 +15,12 @@ on:
       - 'v*'
   # release-please.yml starts it on the tag it made. Any other ref is refused.
   workflow_dispatch:
+    inputs:
+      override_reason:
+        description: "Owner only: why this is published although its checks did not pass. The run then waits for the owner's approval."
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -68,26 +74,44 @@ jobs:
     name: Publish domainforge-core to crates.io
     needs: validate
     uses: ./.github/workflows/release-crates.yml
+    with:
+      override_reason: ${{ inputs.override_reason }}
     permissions:
       contents: read
+      checks: read
+      actions: read
+      issues: read
+      pull-requests: read
       id-token: write
 
   deploy-pypi:
     name: Publish domainforge wheels to PyPI
     needs: validate
     uses: ./.github/workflows/release-pypi.yml
+    with:
+      override_reason: ${{ inputs.override_reason }}
     secrets: inherit
     permissions:
       contents: read
+      checks: read
+      actions: read
+      issues: read
+      pull-requests: read
       packages: write
 
   deploy-npm:
     name: Publish npm packages
     needs: validate
     uses: ./.github/workflows/release-npm.yml
+    with:
+      override_reason: ${{ inputs.override_reason }}
     secrets: inherit
     permissions:
       contents: read
+      checks: read
+      actions: read
+      issues: read
+      pull-requests: read
       id-token: write
 
   deploy-binaries:
@@ -100,9 +124,32 @@ jobs:
     permissions:
       contents: read
 
+  # Nothing is published without a yes about the exact commit (GodSpeedAI/SEA-Forge#361).
+  evidence:
+    name: evidence (the release commit passed its checks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    # Overriding needs the owner's approval of this run, in this environment.
+    environment: ${{ inputs.override_reason != '' && 'release-override' || '' }}
+    permissions:
+      contents: read
+      checks: read
+      actions: read
+      issues: read
+      pull-requests: read
+    outputs:
+      commit: ${{ steps.verified.outputs.commit }}
+    steps:
+      - id: verified
+        uses: GodSpeedAI/SEA-Forge/.github/actions/verified-commit@27d0d5d2e2415d53f083ef0d9466a7980d9ad938
+        with:
+          ref: ${{ github.sha }}
+          wait-minutes: "90"
+          override-reason: ${{ inputs.override_reason }}
+
   publish-native:
     name: Attach native CLI packages to the GitHub Release
-    needs: [validate, deploy-binaries]
+    needs: [validate, deploy-binaries, evidence]
     # Fail closed: no assets are attached unless every platform built,
     # install-tested, and recorded the same source commit.
     if: needs.deploy-binaries.result == 'success'
@@ -177,6 +224,12 @@ jobs:
               done
             done
           fi
+
+      - name: Keep the evidence with the release
+        uses: actions/download-artifact@v4
+        with:
+          name: release-evidence
+          path: dist
 
       - name: Generate and verify SHA256SUMS
         shell: bash

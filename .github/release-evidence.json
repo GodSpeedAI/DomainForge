@@ -1,0 +1,17 @@
+{
+  "about": "The checks that must have succeeded on a commit before automation merges or publishes it (GodSpeedAI/SEA-Forge, .github/actions/verified-commit). Read from main only.",
+  "owner": "SPRIME01",
+  "merge": {
+    "ci.yml": [
+      "gate"
+    ],
+    "dependency-review.yml": [
+      "dependency-review"
+    ]
+  },
+  "publish": {
+    "ci.yml": [
+      "gate"
+    ]
+  }
+}

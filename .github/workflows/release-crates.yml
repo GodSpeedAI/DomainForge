@@ -2,7 +2,18 @@ name: Release Crates
 
 on:
   workflow_call:
+    inputs:
+      override_reason:
+        required: false
+        type: string
+        default: ""
   workflow_dispatch:
+    inputs:
+      override_reason:
+        description: "Owner only: why this is published although its checks did not pass. The run then waits for the owner's approval."
+        required: false
+        type: string
+        default: ""
 
 # crates.io trusts these workflows by file name (crate settings, Trusted
 # Publishing): `deploy.yml` for a tagged release, `release-crates.yml` when
@@ -12,7 +23,32 @@ permissions:
   id-token: write
 
 jobs:
+  # Nothing is published without a yes about the exact commit (GodSpeedAI/SEA-Forge#361).
+  evidence:
+    name: evidence (the release commit passed its checks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    # Overriding needs the owner's approval of this run, in this environment.
+    environment: ${{ inputs.override_reason != '' && 'release-override' || '' }}
+    permissions:
+      contents: read
+      checks: read
+      actions: read
+      issues: read
+      pull-requests: read
+    outputs:
+      commit: ${{ steps.verified.outputs.commit }}
+    steps:
+      - id: verified
+        uses: GodSpeedAI/SEA-Forge/.github/actions/verified-commit@27d0d5d2e2415d53f083ef0d9466a7980d9ad938
+        with:
+          artifact: release-evidence-crates
+          ref: ${{ github.sha }}
+          wait-minutes: "90"
+          override-reason: ${{ inputs.override_reason }}
+
   publish:
+    needs: evidence
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
