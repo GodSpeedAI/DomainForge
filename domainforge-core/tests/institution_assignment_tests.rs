@@ -155,11 +155,17 @@ fn conditions_count_only_where_they_are_sure() {
     ];
     let named = graph(&steps, &[], &[("A", "Ann", "person")]);
     assert_eq!(verdict(&named, "close"), Verdict::Holds);
-    for (a, b) in [(low, ""), (low, low), (low, "@when \"size > 3\"")] {
+    for (a, b) in [
+        (low, ""),
+        (low, low),
+        (low, "@when \"size > 3\""),
+        ("@when \"n = 1\"", "@when \"n = 1.0\""),
+        ("@when \"n < 10\"", "@when \"n > 5\""),
+    ] {
         assert_eq!(verdict(&with(a, b), "close"), Verdict::Broken, "{a} {b}");
     }
     for (a, b) in [
-        ("@when \"n = 1\"", "@when \"n = 1.0\""),
+        ("@when \"n = 1\"", "@when \"n != 1.0\""),
         ("@when \"n > 3\"", "@when \"n < 2\""),
     ] {
         assert_eq!(verdict(&with(a, b), "close"), Verdict::Open, "{a} {b}");
@@ -324,7 +330,7 @@ fn no_firm_answer_changes_when_it_is_known_which_steps_meet() {
             })
             .collect();
         let apart: &[(&str, &str)] = if next(2) == 0 { &[("C", "D")] } else { &[] };
-        // An amount of 7 meets the first two, and an amount of 3 or 12 only one of them.
+        // No number meets the first two, and for an amount that is no number a person decides.
         let answers = |when: [&str; 3]| {
             let rows: Vec<Row> = steps
                 .iter()
@@ -338,7 +344,7 @@ fn no_firm_answer_changes_when_it_is_known_which_steps_meet() {
                 .collect();
             assignment_checks(&graph(&rows, apart, &actors)).unwrap()
         };
-        let unknown = answers(["@when \"amount < 10\"", "@when \"amount > 5\"", ""]);
+        let unknown = answers(["@when \"amount < 5\"", "@when \"amount > 10\"", ""]);
         unknown.iter().for_each(|c| seen[c.verdict as usize] += 1);
         for known in [
             ["", "", ""],

@@ -430,6 +430,34 @@ fn a_large_question_takes_no_long_time() {
         &json!({"holders": wide["holders"], "case": {"skipped": ["s0"]}}),
     );
     assert_eq!(said.unwrap()["verdict"], "open");
+    // Everybody signs in with one account.
+    let same = |from: usize| -> Vec<Value> {
+        (from..from + 40_000)
+            .map(|n| json!({"participant": format!("p{n}"), "account": "u", "substrate": "person"}))
+            .collect()
+    };
+    let said = answer(
+        &office(),
+        &json!({"holders": {"A": same(0), "B": same(40_000), "C": same(80_000)}}),
+    );
+    assert_eq!(said.unwrap()["verdict"], "broken");
+    // A ring of roles that are all hard to fill, and another one where each can wait for the next.
+    for (holders, verdicts) in [(2, ["open", "holds"]), (3, ["holds", "holds"])] {
+        let role = |n: usize| format!("r{}", n % 20_000);
+        let all: Vec<Value> = (0..holders)
+            .map(|n| json!({"participant": format!("p{n}"), "substrate": "person"}))
+            .collect();
+        let ring = json!({
+            "world_ref": null, "interactions": [], "roles": (0..20_000).map(|n| json!({"name": role(n)})).collect::<Vec<_>>(),
+            "policies": (0..20_000).map(|n| json!({"separates": [role(n), role(n + 1)]})).collect::<Vec<_>>(),
+        });
+        let named: BTreeMap<String, &Vec<Value>> = (0..20_000).map(|n| (role(n), &all)).collect();
+        let said = answer(&ring, &json!({"holders": named})).unwrap();
+        assert!(
+            verdicts.contains(&said["verdict"].as_str().unwrap()),
+            "{holders}"
+        );
+    }
     assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
 }
 
@@ -540,6 +568,29 @@ fn a_step_that_may_not_happen_breaks_nothing() {
             assert_eq!(said["verdict"], verdict, "{fast}, {slow}, {person}: {said}");
             assert_eq!(said["faults"] == json!([]), verdict != "broken", "{said}");
         }
+    }
+}
+
+#[test]
+fn a_check_is_kept_apart_however_its_condition_is_written() {
+    for (work, check, verdict) in [
+        ("risk = high", "risk = high", "broken"),
+        ("risk = high", "risk=high", "broken"),
+        ("risk = high", "risk = \"HIGH\"", "broken"),
+        ("risk = high", "risk != low", "broken"),
+        ("level > 1", "level > 5", "broken"),
+        ("level = 5", "level = 5.0", "broken"),
+        ("level >= 5", "level <= 5", "broken"),
+        ("level < 5", "level > 10", "open"),
+        ("level = 5", "level != 5.0", "open"),
+        ("urgent = true", "urgent = false", "open"),
+        ("risk = high", "risk = low", "holds"),
+    ] {
+        let mut model = office();
+        model["interactions"][0]["when"] = json!(work);
+        model["interactions"][1]["when"] = json!(check);
+        let said = answer(&model, &json!({"holders": one_each("Ann", "Ann", "Cy")})).unwrap();
+        assert_eq!(said["verdict"], verdict, "{work}, {check}: {said}");
     }
 }
 

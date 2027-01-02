@@ -142,6 +142,12 @@ impl People {
             is = Some(here);
         }
     }
+    /// Once everybody is known, each name is one look away from who it is.
+    fn close(&mut self) {
+        for n in 0..self.written.len() {
+            self.settle(n);
+        }
+    }
     fn of(&self, name: &str) -> String {
         match self.known.get(&format!("name:{}", one_name(name))) {
             Some(n) => self.written[self.root(*n)].clone().unwrap_or_default(),
@@ -423,6 +429,7 @@ pub fn answer(institution: &Value, asked: &Value) -> Result<Value, String> {
         Value::Null => Case::default(),
         case => in_case(case, &mut work, &mut apart, &mut people)?,
     };
+    people.close();
     let too_many = (apart.len() > MOST_PAIRS).then(|| "too many pairs kept apart".to_string());
     if let Some((own, _)) = held.iter().find(|(own, _)| roles.contains(own.as_str())) {
         return Err(format!("No role may be called {own}"));
@@ -494,15 +501,14 @@ fn written(
     institution: &Value,
     held: &[(String, String)],
 ) -> Value {
-    let role = |step: &str| {
-        question
-            .work
-            .iter()
-            .find(|w| w.id == step)?
-            .performed_by
-            .as_deref()
-    };
-    let done = |role: Option<&str>| held.iter().any(|(own, _)| Some(own.as_str()) == role);
+    let roles: BTreeMap<&str, Option<&str>> = question
+        .work
+        .iter()
+        .map(|w| (w.id.as_str(), w.performed_by.as_deref()))
+        .collect();
+    let role = |step: &str| roles.get(step).copied().flatten();
+    let own: BTreeSet<&str> = held.iter().map(|(own, _)| own.as_str()).collect();
+    let done = |role: Option<&str>| role.is_some_and(|r| own.contains(r));
     json!({
         "schema_version": ANSWER_SCHEMA,
         "world_ref": institution["world_ref"],

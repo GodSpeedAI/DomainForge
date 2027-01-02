@@ -57,7 +57,7 @@ Each role is held by one doer for a whole case, so the answer is for one choice 
 | `verdict` | Of everything together: `holds`, `broken` or `open` |
 | `checks[]` | One for each step that reviews or settles: `step`, `role`, `done`, `apart_from`, `verdict`, `because`, and `may`, those who can do it while every other role can still be filled |
 | `faults[]` | What is wrong in the model or cannot be filled: `code`, `element`, `meaning`. `element` names the fewest roles that cannot be filled together |
-| `staffing` | One doer for each role that satisfies all of it. Only with `holds` |
+| `staffing` | One doer for each role that satisfies all of it. Only with `holds`, and not for thousands of roles |
 | `world_ref` | The world that was asked about |
 
 - `broken` is certain: with those named there is no way.

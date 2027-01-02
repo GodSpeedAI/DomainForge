@@ -23,6 +23,8 @@ use std::collections::{BTreeMap, BTreeSet};
 /// All the work that may be spent on one model, and the largest one looked at. Beyond either the question is left open.
 const BUDGET: usize = 2_000_000;
 const MOST_STEPS: usize = 500;
+/// More roles than this that are hard to fill together are not tried.
+const MOST_TIED: usize = 1_000;
 /// More conditions than this on one step are not compared.
 const MOST_CONDITIONS: usize = 8;
 
@@ -194,26 +196,64 @@ fn together(a: &Option<BTreeSet<&str>>, b: &Option<BTreeSet<&str>>) -> Together 
     let (Some(a), Some(b)) = (a, b) else {
         return Together::Unknown;
     };
-    let all: Vec<&str> = a.union(b).copied().collect();
-    let mut answer = Together::Yes;
-    for (n, one) in all.iter().enumerate() {
-        let Some((f, p, v)) = condition(one) else {
+    let mut facts: BTreeMap<&str, Vec<(&str, &str)>> = BTreeMap::new();
+    for one in a.union(b) {
+        let Some((fact, op, value)) = condition(one) else {
             return Together::Unknown;
         };
-        for other in &all[n + 1..] {
-            let Some((g, q, w)) = condition(other) else {
-                return Together::Unknown;
-            };
-            if f != g {
-                continue;
-            }
-            if p == "=" && q == "=" && surely_differ(v, w) {
-                return Together::Never;
-            }
+        facts.entry(fact).or_default().push((op, value));
+    }
+    let mut answer = Together::Yes;
+    for asked in facts.values().filter(|asked| asked.len() > 1) {
+        let is: Vec<&str> = asked
+            .iter()
+            .filter(|(op, _)| *op == "=")
+            .map(|(_, v)| *v)
+            .collect();
+        if is
+            .iter()
+            .enumerate()
+            .any(|(n, v)| is[n + 1..].iter().any(|w| surely_differ(v, w)))
+        {
+            return Together::Never;
+        }
+        if !can_be(asked) {
             answer = Together::Unknown;
         }
     }
     answer
+}
+
+/// Whether one value of a fact surely meets all of these. Shown by finding one, so a `false` only says that none was found.
+fn can_be(asked: &[(&str, &str)]) -> bool {
+    let number = |x: &str| x.parse::<f64>().ok().filter(|n| n.is_finite());
+    let numbers: Vec<f64> = asked.iter().filter_map(|(_, v)| number(v)).collect();
+    let among = numbers.iter().flat_map(|a| {
+        let between = numbers.iter().map(move |b| a / 2.0 + b / 2.0);
+        between.chain([a - 1.0, a + 1.0])
+    });
+    let number_fits = |n: f64| {
+        asked.iter().all(|(op, v)| {
+            number(v).is_some_and(|v| match *op {
+                "=" => n == v,
+                "!=" => n != v,
+                "<" => n < v,
+                "<=" => n <= v,
+                ">" => n > v,
+                _ => n >= v,
+            })
+        })
+    };
+    let word_fits = |w: &str| {
+        asked.iter().all(|(op, v)| match *op {
+            "=" => w.eq_ignore_ascii_case(v),
+            "!=" => surely_differ(w, v),
+            _ => false,
+        })
+    };
+    among.into_iter().any(number_fits)
+        || asked.iter().any(|(_, v)| word_fits(v))
+        || word_fits("something else")
 }
 
 /// One search over one model, with everything it costs counted.
@@ -308,7 +348,9 @@ impl Search<'_> {
             groups
                 .into_iter()
                 .map(|g| {
-                    let fits = self.place(&g, &near, &mut BTreeMap::new());
+                    let fits = (g.len() <= MOST_TIED)
+                        .then(|| self.place(&g, &near, &mut BTreeMap::new()))
+                        .flatten();
                     (g.into_iter().map(String::from).collect(), fits)
                 })
                 .collect(),
@@ -373,11 +415,10 @@ fn staffing(
         });
         later.push(role);
     }
-    let order: Vec<&str> = open
-        .keys()
-        .copied()
-        .chain(later.into_iter().rev())
-        .collect();
+    let order: Vec<&str> = open.keys().copied().collect();
+    if order.len() > MOST_TIED {
+        return None;
+    }
     fn place<'a>(
         order: &[&'a str],
         near: &BTreeMap<&'a str, BTreeSet<&'a str>>,
@@ -405,10 +446,23 @@ fn staffing(
         Some(false)
     }
     let mut given = BTreeMap::new();
-    if place(&order, &near, holders, &mut given, left) != Some(true)
-        || edges
+    if place(&order, &near, holders, &mut given, left) != Some(true) {
+        return None;
+    }
+    for role in later.into_iter().rev() {
+        let taken: BTreeSet<&str> = near[role]
             .iter()
-            .any(|(a, b)| given[a.as_str()] == given[b.as_str()])
+            .filter_map(|r| given.get(r).copied())
+            .collect();
+        *left = left.checked_sub(1 + taken.len())?;
+        given.insert(
+            role,
+            holders[role].iter().find(|w| !taken.contains(w.as_str()))?,
+        );
+    }
+    if edges
+        .iter()
+        .any(|(a, b)| given[a.as_str()] == given[b.as_str()])
     {
         return None;
     }
