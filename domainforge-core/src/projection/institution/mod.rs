@@ -110,6 +110,7 @@ fn question(graph: &Graph, steps: &[Step], blocked: BTreeSet<String>) -> Questio
         .collect();
     let doers = doers(graph, &feasibility::question::person_only(&work));
     Question {
+        settled: Vec::new(),
         work,
         apart: graph
             .all_policies()

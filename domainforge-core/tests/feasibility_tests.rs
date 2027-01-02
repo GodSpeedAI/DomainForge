@@ -572,6 +572,42 @@ fn a_step_that_may_not_happen_breaks_nothing() {
 }
 
 #[test]
+fn what_was_done_settles_the_facts_all_together() {
+    for (done, pending, verdict) in [
+        (["x >= 5", "x <= 5"], ["x != 5", ""], "open"), // Each leaves room for it, and both together none.
+        (["x >= 5", "x >= 5"], ["x < 9", "x > 9"], "open"),
+        (["x >= 5", "x >= 5"], ["x < 9", "x > 6"], "broken"),
+        (["x != 5", "x != 5"], ["x >= 5", "x <= 5"], "open"), // Only all three rule each other out.
+        (["x >= 5", "x <= 5"], ["x = 5", ""], "broken"),
+    ] {
+        let mut model = institution(
+            &["a", "b", "make", "close"].map(|id| {
+                let kind = if id == "close" { "settlement" } else { "work" };
+                (
+                    id.to_string(),
+                    if id == "close" { "B" } else { "A" },
+                    kind,
+                    None,
+                )
+            }),
+            &[],
+        );
+        for (n, when) in done.iter().chain(&pending).enumerate() {
+            model["interactions"][n]["when"] = if when.is_empty() {
+                json!(null)
+            } else {
+                json!(when)
+            };
+        }
+        let who = json!([{"participant": "Ann", "substrate": "person"}]);
+        let by = |step: &str| json!({"step": step, "participant": "Cy"});
+        let asked = json!({"holders": {"A": who, "B": who}, "case": {"done": [by("a"), by("b")]}});
+        let said = answer(&model, &asked).unwrap();
+        assert_eq!(said["verdict"], verdict, "{done:?} {pending:?} {said}");
+    }
+}
+
+#[test]
 fn a_check_is_kept_apart_however_its_condition_is_written() {
     for (work, check, verdict) in [
         ("risk = high", "risk = high", "broken"),
@@ -666,6 +702,47 @@ fn a_question_that_cannot_be_read_is_refused_and_never_answered() {
         );
     }
     assert!(answer(&json!({}), &json!({})).is_err());
+    // Nobody else may have looked at the document. What the projection would block is refused, unless it says so itself.
+    let change = |path: &str, to: Value| {
+        let mut model = office();
+        model["policies"] = json!([{"separates": ["A", "B"]}]);
+        *model.pointer_mut(path).unwrap() = to;
+        model
+    };
+    for (path, to, why) in [
+        ("/interactions/0/kind", json!("Work"), "no step can be"),
+        ("/interactions/0/performed_by", json!("Z"), "role Z"),
+        (
+            "/interactions/0/when",
+            json!("risk = low and urgent"),
+            "cannot be read",
+        ),
+        ("/interactions/0/reviews", json!("look"), "reviews itself"),
+        ("/interactions/1/reviews", json!("mkae"), "does not exist"),
+        ("/interactions/1/reviews", json!("look"), "reviews itself"),
+        (
+            "/interactions/1/reviews",
+            json!(null),
+            "does not say of what",
+        ),
+        ("/interactions/1/id", json!("make"), "Two steps"),
+        ("/roles/0/name", json!("B"), "Two roles"),
+        ("/policies/0/separates", json!(["A", "Z"]), "role Z"),
+        (
+            "/policies/0/separates",
+            json!(["A", "A"]),
+            "apart from itself",
+        ),
+        ("/policies/0/separates", json!(["A"]), "two roles"),
+    ] {
+        let mut model = change(path, to);
+        let said = answer(&model, &json!({"holders": one_each("Ann", "Ann", "Ann")})).unwrap_err();
+        assert!(said.contains(why), "{path}: {said}");
+        model["gaps"] = json!([{"code": "ANY", "blocks": true}]);
+        if let Ok(said) = answer(&model, &json!({})) {
+            assert_eq!(said["verdict"], "open", "{path}");
+        }
+    }
 }
 
 #[test]

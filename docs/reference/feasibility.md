@@ -46,7 +46,8 @@ Each role is held by one doer for a whole case, so the answer is for one choice 
   `holds` has to hold with it. `may` then names only those who can in any case.
 - For a `separates:A|B` policy everybody who did a step for a role counts besides whoever holds it now.
 - More than 500 steps or 300 000 pairs kept apart are left `open`.
-- A field or a name that is not known is an error, never an answer.
+- A field or a name that is not known is an error, never an answer. So is an `institution.json` with something in it that the
+  projection would block, such as a review of a step that is not there, unless its `gaps` say so. Then the answer is `open`.
 
 ## What is answered
 

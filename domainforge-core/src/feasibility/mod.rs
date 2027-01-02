@@ -99,6 +99,8 @@ pub fn one_name(who: &str) -> String {
 
 #[derive(Debug, Clone, Default)]
 pub struct Question {
+    /// Conditions that are known to be met, because something that asks for them was done.
+    pub settled: Vec<String>,
     pub work: Vec<Work>,
     /// Roles that need different people whatever they do.
     pub apart: Vec<(String, String)>,
@@ -191,8 +193,33 @@ fn conditions<'a>(step: &'a Work, by_id: &BTreeMap<&str, &'a Work>) -> Option<BT
     }
 }
 
-/// Whether two steps can both happen in one case.
-fn together(a: &Option<BTreeSet<&str>>, b: &Option<BTreeSet<&str>>) -> Together {
+/// What is known of the facts of a case, by fact. Whatever is asked of a fact is asked together with this, in one place, so that no
+/// pair of steps is ever looked at without what was done before.
+struct Settled<'a> {
+    facts: BTreeMap<&'a str, BTreeSet<(&'a str, &'a str)>>,
+    /// Something was settled that cannot be read, and it may be about anything.
+    unclear: bool,
+}
+
+impl<'a> Settled<'a> {
+    fn new(all: &'a [String]) -> Self {
+        let (mut facts, mut unclear) = (BTreeMap::new(), false);
+        for one in all {
+            match condition(one) {
+                None => unclear = true,
+                Some((fact, op, value)) => {
+                    let of: &mut BTreeSet<_> = facts.entry(fact).or_default();
+                    of.insert((op, value));
+                    unclear |= of.len() > MOST_CONDITIONS;
+                }
+            }
+        }
+        Settled { facts, unclear }
+    }
+}
+
+/// Whether two steps can both happen in one case, or still can after what was settled in it.
+fn together(a: &Option<BTreeSet<&str>>, b: &Option<BTreeSet<&str>>, settled: &Settled) -> Together {
     let (Some(a), Some(b)) = (a, b) else {
         return Together::Unknown;
     };
@@ -202,6 +229,16 @@ fn together(a: &Option<BTreeSet<&str>>, b: &Option<BTreeSet<&str>>) -> Together 
             return Together::Unknown;
         };
         facts.entry(fact).or_default().push((op, value));
+    }
+    if settled.unclear && !facts.is_empty() {
+        return Together::Unknown;
+    }
+    for (fact, asked) in &mut facts {
+        for known in settled.facts.get(fact).into_iter().flatten() {
+            if !asked.contains(known) {
+                asked.push(*known);
+            }
+        }
     }
     let mut answer = Together::Yes;
     for asked in facts.values().filter(|asked| asked.len() > 1) {
@@ -474,15 +511,8 @@ fn staffing(
     )
 }
 
-/// The first few of them, so that what is said about each check stays short however many there are.
-fn listed(all: &BTreeSet<&str>) -> String {
-    const FEW: usize = 20;
-    let few: Vec<&str> = all.iter().take(FEW).copied().collect();
-    match all.len().checked_sub(FEW) {
-        None | Some(0) => few.join(", "),
-        Some(more) => format!("{} and {more} more", few.join(", ")),
-    }
-}
+/// How many of them are named, so that what is said about each check stays short however many there are.
+const FEW: usize = 20;
 
 /// Who can have `role` while every other role can still be filled. `staffing` is one way that works, so most answers need no search:
 /// whoever none of its neighbours has there can simply take it.
@@ -570,6 +600,7 @@ pub fn assess(question: &Question) -> Answer {
         .iter()
         .map(|s| (s.id.as_str(), conditions(s, &by_id)))
         .collect();
+    let settled = Settled::new(&question.settled);
     let mut edges: BTreeSet<Edge> = question
         .apart
         .iter()
@@ -590,7 +621,7 @@ pub fn assess(question: &Question) -> Answer {
                 if check.reviews.as_ref() == Some(&w.id) {
                     // Wherever the check happens, the work did. Its conditions may rule each other out, and then it never does.
                     let own = &when[check.id.as_str()];
-                    Some((w, together(own, own)))
+                    Some((w, together(own, own, &settled)))
                         .filter(|(_, t)| {
                             *t != Together::Never || check.performed_by == w.performed_by
                         })
@@ -605,8 +636,11 @@ pub fn assess(question: &Question) -> Answer {
                             )
                         })
                 } else if check.kind == "settlement" && w.kind == "work" {
-                    Some((w, together(&when[check.id.as_str()], &when[w.id.as_str()])))
-                        .filter(|(_, t)| *t != Together::Never)
+                    Some((
+                        w,
+                        together(&when[check.id.as_str()], &when[w.id.as_str()], &settled),
+                    ))
+                    .filter(|(_, t)| *t != Together::Never)
                 } else {
                     None
                 }
@@ -697,11 +731,12 @@ pub fn assess(question: &Question) -> Answer {
             .filter_map(|(w, _)| w.performed_by.as_deref())
             .chain(check.performed_by.as_deref())
             .collect();
-        let unnamed: BTreeSet<&str> = around
+        let own_unnamed = around
             .iter()
             .copied()
-            .filter(|r| !holders.contains_key(*r))
-            .chain(nobody.iter().copied())
+            .filter(|r| !holders.contains_key(*r) && !nobody.contains(r));
+        let unnamed: BTreeSet<&str> = own_unnamed
+            .chain(nobody.iter().copied().take(FEW))
             .collect();
         let (verdict, because) = if !own.is_empty() {
             (
@@ -735,7 +770,14 @@ pub fn assess(question: &Question) -> Answer {
         } else if !unnamed.is_empty() {
             (
                 Verdict::Open,
-                format!("nobody is named yet for {}", listed(&unnamed)),
+                format!(
+                    "nobody is named yet for {}{}",
+                    unnamed.into_iter().collect::<Vec<_>>().join(", "),
+                    match nobody.len().saturating_sub(FEW) {
+                        0 => String::new(),
+                        more => format!(" and {more} more"),
+                    }
+                ),
             )
         } else if !fits {
             (

@@ -2,8 +2,8 @@
 //! JSON in, JSON out, and the same rule as for a model. `docs/reference/feasibility.md` describes both documents.
 
 use super::{
-    assess, conditions, one_name, together, Answer, Doers, Question, Together, Verdict, Work,
-    DECIDED_HERE, KINDS, MOST_STEPS,
+    assess, conditions, one_name, readable_condition, together, Answer, Doers, Question, Settled,
+    Together, Verdict, Work, DECIDED_HERE, KINDS, MOST_STEPS,
 };
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -217,6 +217,61 @@ fn read_work(institution: &Value) -> Result<Vec<Work>, String> {
         .collect()
 }
 
+/// Whatever the projection would have said of this document if it had made it. Nobody else may have looked at it, and a step that
+/// names something that is not there would be kept apart from nothing.
+fn sound(
+    work: &[Work],
+    roles: &BTreeSet<&str>,
+    apart: &BTreeSet<(String, String)>,
+) -> Result<(), String> {
+    let by_id: BTreeMap<&str, &Work> = work.iter().map(|w| (w.id.as_str(), w)).collect();
+    let known = |role: &str, of: &str| match roles.contains(role) {
+        true => Ok(()),
+        false => Err(format!("{of} names the role {role}, which does not exist")),
+    };
+    for w in work {
+        let id = &w.id;
+        if w.unclear {
+            return Err(format!("{id} is a {}, which no step can be", w.kind));
+        }
+        if let Some(role) = &w.performed_by {
+            known(role, id)?;
+        }
+        if w.when.as_deref().is_some_and(|c| !readable_condition(c)) {
+            return Err(format!("The condition of {id} cannot be read"));
+        }
+        match &w.reviews {
+            None if w.kind == "review" => {
+                return Err(format!("{id} is a review and does not say of what"))
+            }
+            Some(r) if !by_id.contains_key(r.as_str()) => {
+                return Err(format!("{id} reviews {r}, which does not exist"))
+            }
+            _ => {}
+        }
+    }
+    // Following what is reviewed ends, or it goes round.
+    let mut ends: BTreeSet<&str> = BTreeSet::new();
+    for w in work {
+        let (mut at, mut way) = (Some(w), BTreeSet::new());
+        while let Some(step) = at.filter(|s| !ends.contains(s.id.as_str())) {
+            if !way.insert(step.id.as_str()) {
+                return Err(format!("{} reviews itself in the end", step.id));
+            }
+            at = step.reviews.as_deref().and_then(|r| by_id.get(r).copied());
+        }
+        ends.append(&mut way);
+    }
+    for (a, b) in apart {
+        known(a, "A policy")?;
+        known(b, "A policy")?;
+        if a == b {
+            return Err(format!("A policy keeps {a} apart from itself"));
+        }
+    }
+    Ok(())
+}
+
 /// Who holds each role now, as the runtime says. What cannot be read is an error here: the one who asks can put it right.
 fn read_holders(
     holders: &Value,
@@ -259,6 +314,8 @@ fn read_holders(
 struct Case {
     /// The role that stands for each step that was done, and who did it.
     held: Vec<(String, String)>,
+    /// The conditions of everything that was done.
+    settled: Vec<String>,
     /// Steps of which what was done does not say whether they can still happen.
     unsure: BTreeSet<String>,
 }
@@ -319,27 +376,39 @@ fn in_case(
         skipped.insert(step);
     }
     // The facts of a case stay as they are, so what was done tells what they are.
-    let mut unsure = BTreeSet::new();
+    let (mut unsure, mut settled) = (BTreeSet::new(), BTreeSet::new());
     {
         let by_id: BTreeMap<&str, &Work> = work.iter().map(|w| (w.id.as_str(), w)).collect();
         let when: Vec<_> = work.iter().map(|w| (w, conditions(w, &by_id))).collect();
-        for (d, of_done) in when.iter().filter(|(d, _)| done.contains_key(&d.id)) {
-            for (w, of_step) in &when {
-                match together(of_done, of_step) {
-                    Together::Yes => continue,
-                    Together::Unknown => {
-                        unsure.insert(w.id.clone());
-                        continue;
-                    }
-                    Together::Never => {}
-                }
-                if done.contains_key(&w.id) {
+        let nothing = Settled::new(&[]);
+        let of_done = || when.iter().filter(|(d, _)| done.contains_key(&d.id));
+        for (n, (d, one)) in of_done().enumerate() {
+            for (e, other) in of_done().skip(n) {
+                if together(one, other, &nothing) == Together::Never {
                     return Err(format!(
                         "{} and {} are both done, and their conditions rule each other out",
-                        d.id, w.id
+                        d.id, e.id
                     ));
                 }
-                skipped.insert(w.id.clone());
+            }
+            match one {
+                Some(all) => settled.extend(all.iter().map(|c| c.to_string())),
+                None => {
+                    settled.insert(String::new()); // It asks for something that is not clear.
+                }
+            }
+        }
+        let known: Vec<String> = settled.iter().cloned().collect();
+        let known = Settled::new(&known);
+        // With nothing done the question is the one about the model.
+        let pending = when
+            .iter()
+            .filter(|(w, _)| !done.is_empty() && !done.contains_key(&w.id));
+        for (w, own) in pending {
+            match together(own, own, &known) {
+                Together::Yes => {}
+                Together::Unknown => drop(unsure.insert(w.id.clone())),
+                Together::Never => drop(skipped.insert(w.id.clone())),
             }
         }
         // What was done happened, and so did everything it checks.
@@ -363,6 +432,7 @@ fn in_case(
         if let Some(who) = done.get(&w.id) {
             let own = format!("whoever did {}", w.id);
             held.push((own.clone(), who.clone()));
+            w.when = None; // It is settled.
             w.requires_person = false; // Whether it was one was settled then.
             if let Some(role) = w.performed_by.replace(own.clone()) {
                 stands.entry(role).or_default().push(own);
@@ -383,7 +453,11 @@ fn in_case(
         .take(MOST_PAIRS + 1)
         .collect();
     apart.extend(more);
-    Ok(Case { held, unsure })
+    Ok(Case {
+        held,
+        settled: settled.into_iter().collect(),
+        unsure,
+    })
 }
 
 /// Whether the work of `institution` can be given out. `asked` may name `holders` (role to a list of `participant`, `substrate`
@@ -397,7 +471,11 @@ pub fn answer(institution: &Value, asked: &Value) -> Result<Value, String> {
         .iter()
         .map(|r| text(r, "name", "A role"))
         .collect::<Result<_, _>>()?;
+    let count = names.len();
     let roles: BTreeSet<&str> = names.into_iter().collect();
+    if roles.len() < count {
+        return Err("Two roles have one name".into());
+    }
     let mut apart = BTreeSet::new();
     for policy in list(institution, "policies")? {
         match &policy["separates"] {
@@ -410,6 +488,16 @@ pub fn answer(institution: &Value, asked: &Value) -> Result<Value, String> {
             },
             _ => return Err("`separates` has to name two roles".into()),
         }
+    }
+    let mut blocked: BTreeSet<String> = list(institution, "gaps")?
+        .iter()
+        .filter(|g| g["blocks"] == true)
+        .map(|g| g["code"].as_str().unwrap_or("an unnamed gap").to_string())
+        .filter(|code| !DECIDED_HERE.contains(&code.as_str()))
+        .collect();
+    // A document that says itself what is wrong with it is open. One that does not, and is, cannot be read.
+    if blocked.is_empty() {
+        sound(&work, &roles, &apart)?;
     }
     let mut people = People::default();
     let entries: Vec<Entry> = match &asked["holders"] {
@@ -425,22 +513,21 @@ pub fn answer(institution: &Value, asked: &Value) -> Result<Value, String> {
             .collect(),
         holders => read_holders(holders, &roles, &mut people)?,
     };
-    let Case { held, unsure } = match &asked["case"] {
+    let Case {
+        held,
+        settled,
+        unsure,
+    } = match &asked["case"] {
         Value::Null => Case::default(),
         case => in_case(case, &mut work, &mut apart, &mut people)?,
     };
     people.close();
-    let too_many = (apart.len() > MOST_PAIRS).then(|| "too many pairs kept apart".to_string());
+    if apart.len() > MOST_PAIRS {
+        blocked.insert("too many pairs kept apart".to_string());
+    }
     if let Some((own, _)) = held.iter().find(|(own, _)| roles.contains(own.as_str())) {
         return Err(format!("No role may be called {own}"));
     }
-    let blocked: BTreeSet<String> = list(institution, "gaps")?
-        .iter()
-        .filter(|g| g["blocks"] == true)
-        .map(|g| g["code"].as_str().unwrap_or("an unnamed gap").to_string())
-        .filter(|code| !DECIDED_HERE.contains(&code.as_str()))
-        .chain(too_many)
-        .collect();
     let apart: Vec<(String, String)> = apart.into_iter().collect();
     let ask = |work: Vec<Work>| {
         let person_only = person_only(&work);
@@ -456,6 +543,7 @@ pub fn answer(institution: &Value, asked: &Value) -> Result<Value, String> {
             );
         }
         Question {
+            settled: settled.clone(),
             work,
             apart: apart.clone(),
             doers,
