@@ -75,7 +75,7 @@ Example:
 Flow "Money" from "Customer" to "PaymentProcessor" quantity 1000
 ```
 
-Custom flow annotations are supported using `@<identifier> <value>` with JSON-like values:
+Custom flow annotations are supported using `@<identifier> <value>` with JSON-like values. An annotation of one name stands only once on an entity, a resource or a flow; a second one is refused (ADR-020):
 
 ```sea
 Flow "Money"
