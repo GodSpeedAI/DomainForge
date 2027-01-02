@@ -18,7 +18,8 @@ fn graph(steps: &[Row], apart: &[(&str, &str)], actors: &[(&str, &str, &str)]) -
     );
     let mut roles = vec!["A", "B", "C", "D"];
     for (role, ..) in actors {
-        if role.len() > 1 || *role > "E" {
+        // "", "b" and "Nobody" stand for a role that is not declared.
+        if !["", "b", "Nobody"].contains(role) {
             roles.push(role);
         }
     }
@@ -435,4 +436,136 @@ fn what_could_not_be_searched_to_its_end_breaks_no_other_step() {
     let g = graph(&steps, &apart, &actors);
     assert_eq!(blocks(&g), ["NOT_ENOUGH_DIFFERENT_PEOPLE"]);
     assert_eq!(verdict(&g, "z_close"), Verdict::Open);
+    assert_eq!(verdict(&g, "a_close"), Verdict::Broken);
+}
+
+/// The rule of the whole module: an answer that is not `open` is the answer however the unclear parts turn out. Models with one to
+/// three unclear spots, anywhere an entry can be unclear, against every way of filling them in.
+#[test]
+fn no_firm_answer_changes_when_the_unclear_is_filled_in() {
+    #[derive(Clone)]
+    struct Spot {
+        unclear: &'static str,
+        may_be: &'static [&'static str],
+    }
+    const ROLE: &[&str] = &["A", "B", "C"];
+    const KIND: &[&str] = &["work", "settlement", "decision"];
+    const WHO: &[&str] = &["Ann", "Bo", "Cy"];
+    const WHAT: &[&str] = &["person", "expert"];
+    const MORE: &[&str] = &[
+        "",
+        "@when \"risk = low\"",
+        "@when \"risk = high\"",
+        "@requires \"person\"",
+        "@requires \"person\"",
+        "@reviews \"s0\"",
+    ];
+    let (mut n, mut seen) = (11u64, [0usize; 3]);
+    let mut next = |most: usize| {
+        n = n
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (n >> 33) as usize % most
+    };
+    for _ in 0..2_500 {
+        // The model as a flat list of words: three for each of three steps, then three for each actor.
+        let actors = 2 + next(3);
+        let kinds: Vec<Spot> = (0..9 + actors * 3)
+            .map(|i| match (i < 9, i % 3) {
+                (true, 0) => Spot {
+                    unclear: "B",
+                    may_be: ROLE,
+                },
+                (true, 1) => Spot {
+                    unclear: "nonsense",
+                    may_be: KIND,
+                },
+                (true, _) => Spot {
+                    unclear: [
+                        "@when \"a b\"",
+                        "@when [\"risk = low\"]",
+                        "@requires \"robot\"",
+                    ][next(3)],
+                    may_be: MORE,
+                },
+                (false, 0) => Spot {
+                    unclear: ["", "b", "Nobody"][next(3)],
+                    may_be: ROLE,
+                },
+                (false, 1) => Spot {
+                    unclear: ["", " "][next(2)],
+                    may_be: WHO,
+                },
+                (false, _) => Spot {
+                    unclear: ["", "Person", "institution"][next(3)],
+                    may_be: WHAT,
+                },
+            })
+            .collect();
+        let mut words: Vec<&str> = kinds
+            .iter()
+            .enumerate()
+            .map(|(i, k)| match i {
+                1 => "work",
+                4 => "settlement",
+                _ if i < 9 && i % 3 == 2 && next(2) == 0 => "",
+                _ => k.may_be[next(k.may_be.len())],
+            })
+            .collect();
+        words[2] = if words[2].contains("s0") {
+            ""
+        } else {
+            words[2]
+        };
+        let mut holes: Vec<usize> = (0..1 + next(3))
+            .map(|_| next(words.len()))
+            .filter(|i| *i >= 9 || i % 3 > 0)
+            .collect();
+        holes.sort_unstable();
+        holes.dedup();
+        let answers = |w: &[&str]| {
+            let steps: Vec<Row> = ["s0", "s1", "s2"]
+                .iter()
+                .enumerate()
+                .map(|(i, id)| (*id, w[i * 3], w[i * 3 + 1], w[i * 3 + 2]))
+                .collect();
+            let people: Vec<_> = w[9..].chunks(3).map(|a| (a[0], a[1], a[2])).collect();
+            assignment_checks(&graph(&steps, &[("B", "C")], &people)).unwrap()
+        };
+        let mut unclear = words.clone();
+        for h in &holes {
+            unclear[*h] = kinds[*h].unclear;
+        }
+        let firm = answers(&unclear);
+        firm.iter().for_each(|c| seen[c.verdict as usize] += 1);
+        if firm.iter().all(|c| c.verdict == Verdict::Open) {
+            continue;
+        }
+        let ways: usize = holes.iter().map(|h| kinds[*h].may_be.len()).product();
+        for way in 0..ways {
+            let (mut filled, mut rest) = (unclear.clone(), way);
+            for h in &holes {
+                let may = kinds[*h].may_be;
+                filled[*h] = may[rest % may.len()];
+                rest /= may.len();
+            }
+            if filled[2].contains("s0") {
+                continue; // A step cannot review itself.
+            }
+            let then = answers(&filled);
+            for c in firm.iter().filter(|c| c.verdict != Verdict::Open) {
+                let now = then.iter().find(|t| t.step == c.step).map(|t| t.verdict);
+                assert_eq!(
+                    now,
+                    Some(c.verdict),
+                    "{} of {unclear:?} filled in as {filled:?}",
+                    c.step
+                );
+            }
+        }
+    }
+    assert!(
+        seen[Verdict::Broken as usize] > 20 && seen[Verdict::Open as usize] > 20,
+        "{seen:?}"
+    );
 }
