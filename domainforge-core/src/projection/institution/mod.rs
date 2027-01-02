@@ -14,21 +14,22 @@
 //! annotations the grammar already accepts; there is no institution syntax.
 
 use crate::concept_id::ConceptId;
+use crate::feasibility::question::Entry;
+use crate::feasibility::{self, Answer, Check, Doers, Fault, Question, Work};
 use crate::graph::Graph;
 use crate::projection::flows::{collect_flows, ResolvedFlow};
 use crate::projection::sink::ArtifactSink;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
-mod assignment;
-pub use assignment::{AssignmentCheck, Verdict};
+pub use crate::feasibility::Verdict;
 
 pub const INSTITUTION_FILE: &str = "institution.json";
 pub const EVENT_MAP_FILE: &str = "event-map.json";
 pub const INSTITUTION_SCHEMA: &str = "domainforge-institution/v1";
 pub const EVENT_MAP_SCHEMA: &str = "domainforge-event-map/v1";
 
-const KINDS: [&str; 5] = ["intake", "work", "review", "decision", "settlement"];
+use crate::feasibility::KINDS;
 const BASES: [&str; 3] = ["declared", "inferred", "unknown"];
 
 pub fn emit(
@@ -69,6 +70,56 @@ pub fn project_institution_in_memory(
 /// as the manifest and its gaps.
 pub fn assignment_checks(graph: &Graph) -> Result<Vec<AssignmentCheck>, String> {
     Ok(build(graph, "")?.checks)
+}
+
+/// What [`feasibility`] says about one step, with where the step's result is declared.
+#[derive(Debug, Clone)]
+pub struct AssignmentCheck {
+    pub step: String,
+    pub namespace: String,
+    pub apart_from: Vec<String>,
+    pub verdict: Verdict,
+    pub because: String,
+}
+
+/// Everybody the model names.
+fn doers(graph: &Graph, person_only: &BTreeSet<&str>) -> Option<Doers> {
+    let roles = graph.all_roles();
+    let roles: BTreeSet<&str> = roles.iter().map(|r| r.name()).collect();
+    let actors = graph.all_entity_instances();
+    let actors = actors
+        .iter()
+        .filter(|a| a.entity_type() == "Actor")
+        .map(|a| Entry::read(|f| a.get_field(f), a.name()));
+    feasibility::question::doers(actors, &roles, person_only)
+}
+
+/// The question this model asks about who can do what.
+fn question(graph: &Graph, steps: &[Step], blocked: BTreeSet<String>) -> Question {
+    let work: Vec<Work> = steps
+        .iter()
+        .map(|s| Work {
+            id: s.id.clone(),
+            performed_by: s.performed_by.clone(),
+            kind: s.kind.clone(),
+            reviews: s.reviews.clone(),
+            when: s.when.clone(),
+            requires_person: s.requires_person,
+            unclear: s.unclear,
+        })
+        .collect();
+    let doers = doers(graph, &feasibility::question::person_only(&work));
+    Question {
+        settled: Vec::new(),
+        work,
+        apart: graph
+            .all_policies()
+            .iter()
+            .filter_map(|p| separated(&p.tags).ok().flatten())
+            .collect(),
+        doers,
+        blocked,
+    }
 }
 
 struct Built {
@@ -1021,10 +1072,38 @@ fn build(graph: &Graph, world_ref: &str) -> Result<Built, String> {
     let blocked = gaps.0.iter().filter(|g| g["blocks"] == true);
     let blocked = blocked
         .filter_map(|g| g["code"].as_str())
-        .filter(|code| *code != "SELF_REVIEW")
+        .filter(|code| !feasibility::DECIDED_HERE.contains(code))
+        .map(str::to_string)
         .collect();
-    let assignment::Assessment { mut checks, faults } = assignment::assess(graph, &steps, &blocked);
-    for (code, element, meaning) in faults {
+    let Answer { checks, faults, .. } = feasibility::assess(&question(graph, &steps, blocked));
+    let declared: BTreeMap<&str, &str> = steps
+        .iter()
+        .map(|s| (s.id.as_str(), s.namespace.as_str()))
+        .collect();
+    let mut checks: Vec<AssignmentCheck> = checks
+        .into_iter()
+        .map(
+            |Check {
+                 step,
+                 apart_from,
+                 verdict,
+                 because,
+                 ..
+             }| AssignmentCheck {
+                namespace: declared[step.as_str()].to_string(),
+                step,
+                apart_from,
+                verdict,
+                because,
+            },
+        )
+        .collect();
+    for Fault {
+        code,
+        element,
+        meaning,
+    } in faults
+    {
         gaps.add(code, &element, true, meaning);
     }
     // Nothing holds in a model that is blocked, whatever blocks it.

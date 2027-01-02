@@ -165,6 +165,19 @@ Exit `0` when evaluation ran (even if results are false or unknown); `2` on inpu
 
 ---
 
+### `feasibility`
+Decide whether the work of an organization can be given out so that nobody checks or settles what they worked on.
+
+```bash
+domainforge feasibility <MODEL.sea | institution.json> [--asked <ASKED.json | ->] [--world-name <NAME>] [--require]
+```
+- `--asked`: who holds each role now, and what has happened in a case already.
+- `--require`: exit with `3` unless the answer is `holds`.
+
+See [Assignment feasibility](feasibility.md).
+
+---
+
 ### `authority`
 Evaluate authority decisions against context facts and emit an audit trace.
 

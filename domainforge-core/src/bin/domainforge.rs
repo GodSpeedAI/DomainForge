@@ -1,7 +1,7 @@
 use clap::Parser;
 use domainforge_core::cli::{
-    authority, contract, envelope, evaluate, format, import, normalize, pack, parse, project,
-    registry, test, validate, validate_kg, Cli, Commands,
+    authority, contract, envelope, evaluate, feasibility, format, import, normalize, pack, parse,
+    project, registry, test, validate, validate_kg, Cli, Commands,
 };
 
 fn main() -> anyhow::Result<()> {
@@ -24,5 +24,6 @@ fn main() -> anyhow::Result<()> {
         Commands::Contract(args) => contract::run(args),
         Commands::Envelope(args) => envelope::run(args),
         Commands::Evaluate(args) => evaluate::run(args),
+        Commands::Feasibility(args) => feasibility::run(args),
     }
 }

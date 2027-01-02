@@ -921,31 +921,23 @@ fn run_rego(args: &ProjectArgs, graph: &crate::graph::Graph, source: &str) -> Re
     Ok(())
 }
 
-fn run_institution(
-    args: &ProjectArgs,
+/// The graph of a model, and the name of the world it describes, both read from the same bytes.
+pub(crate) fn institution_world(
+    input: &std::path::Path,
     source: &str,
     registry: Option<&NamespaceRegistry>,
-) -> Result<()> {
+    world_name: Option<&str>,
+) -> Result<(crate::graph::Graph, crate::application::world::WorldRef)> {
     use crate::application::envelope::DomainModelIdentity;
     use crate::application::world::{WorldName, WorldRef};
     use crate::module::resolver::source_map_from_filesystem;
-    if args.recipe.is_some() {
-        return Err(anyhow::anyhow!(
-            "--recipe is not used by --format institution (the projection is model-driven)"
-        ));
-    }
-    if args.output.exists() && !args.output.is_dir() {
-        return Err(anyhow::anyhow!(
-            "Output path must be a directory for the institution projection"
-        ));
-    }
     let render = |diagnostics: Vec<crate::application::ApplicationDiagnostic>| {
         let messages: Vec<String> = diagnostics.into_iter().map(|d| d.message).collect();
         anyhow::anyhow!("model did not resolve: {}", messages.join("; "))
     };
-    let namespace = registry.and_then(|reg| reg.namespace_for(&args.input));
+    let namespace = registry.and_then(|reg| reg.namespace_for(input));
     let (logical, sources) =
-        source_map_from_filesystem(&args.input, source, registry, namespace).map_err(render)?;
+        source_map_from_filesystem(input, source, registry, namespace).map_err(render)?;
     let sources_json = serde_json::to_string(&sources.0)?;
     // What is projected and what the world names are read from the same bytes.
     let graph = crate::application::resolve::resolve_application_graph(&logical, &sources_json)
@@ -956,7 +948,7 @@ fn run_institution(
         &document,
         crate::cli::envelope::registry_content_hash(registry).as_deref(),
     );
-    let name: WorldName = match args.world_name.as_deref() {
+    let name: WorldName = match world_name {
         Some(name) => name.to_string(),
         None => crate::projection::institution::root_namespace(&graph),
     }
@@ -964,6 +956,26 @@ fn run_institution(
     .map_err(|e| anyhow::anyhow!("--world-name: {e}"))?;
     let world =
         WorldRef::from_identity(name, &identity).map_err(|e| anyhow::anyhow!("world_ref: {e}"))?;
+    Ok((graph, world))
+}
+
+fn run_institution(
+    args: &ProjectArgs,
+    source: &str,
+    registry: Option<&NamespaceRegistry>,
+) -> Result<()> {
+    if args.recipe.is_some() {
+        return Err(anyhow::anyhow!(
+            "--recipe is not used by --format institution (the projection is model-driven)"
+        ));
+    }
+    if args.output.exists() && !args.output.is_dir() {
+        return Err(anyhow::anyhow!(
+            "Output path must be a directory for the institution projection"
+        ));
+    }
+    let (graph, world) =
+        institution_world(&args.input, source, registry, args.world_name.as_deref())?;
 
     std::fs::create_dir_all(&args.output)
         .with_context(|| format!("Failed to create {}", args.output.display()))?;
