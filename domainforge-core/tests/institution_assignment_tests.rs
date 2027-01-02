@@ -282,6 +282,49 @@ fn what_cannot_be_read_for_certain_is_open() {
     assert_eq!(verdict(&kind, "close"), Verdict::Open);
 }
 
+/// A role that is only kept apart matters as much as one that does the work.
+#[test]
+fn a_separated_role_that_nobody_is_named_for_leaves_it_open() {
+    let (ann, bo) = (("A", "Ann", "person"), ("B", "Bo", "person"));
+    let says = |apart: &[(&str, &str)], actors: &[(&str, &str, &str)]| {
+        verdict(&graph(&[WORK, SETTLE], apart, actors), "close")
+    };
+    assert_eq!(says(&[("B", "C")], &[ann, bo]), Verdict::Open);
+    assert_eq!(says(&[("B", "C"), ("C", "D")], &[ann, bo]), Verdict::Open);
+    let held = |who| says(&[("B", "C")], &[ann, bo, ("C", who, "person")]);
+    assert_eq!((held("Bo"), held("Cy")), (Verdict::Broken, Verdict::Holds));
+    // Also where it is tied to neither: those named later may not be able to stay apart, and then the model is blocked.
+    assert_eq!(says(&[("C", "D")], &[ann, bo]), Verdict::Open);
+}
+
+/// A role has one holder for all cases, so three cases that two people could each fill need three people together.
+#[test]
+fn one_choice_of_people_has_to_serve_every_case() {
+    let (low, high, mid) = (
+        "@when \"risk = low\"",
+        "@when \"risk = high\"",
+        "@when \"risk = mid\"",
+    );
+    let steps = [
+        ("make_low", "A", "work", low),
+        ("close_low", "B", "settlement", low),
+        ("make_high", "B", "work", high),
+        ("close_high", "C", "settlement", high),
+        ("make_mid", "A", "work", mid),
+        ("close_mid", "C", "settlement", mid),
+    ];
+    let named = |people: &[&'static str]| -> Vec<(&'static str, &'static str, &'static str)> {
+        ["A", "B", "C"]
+            .iter()
+            .flat_map(|r| people.iter().map(move |p| (*r, *p, "person")))
+            .collect()
+    };
+    let g = graph(&steps, &[], &named(&["Ann", "Bo"]));
+    assert_eq!(blocks(&g), ["NOT_ENOUGH_DIFFERENT_PEOPLE"]);
+    let g = graph(&steps, &[], &named(&["Ann", "Bo", "Cy"]));
+    assert!(blocks(&g).is_empty());
+}
+
 #[test]
 fn a_person_is_needed_and_has_to_be_named_as_one() {
     let close = ("close", "B", "settlement", "@requires \"person\"");
@@ -343,7 +386,8 @@ fn the_contract_never_contradicts_the_manifest() {
                 )
             })
             .collect();
-        let g = graph(&steps, &[("C", "D")], &actors);
+        let apart: &[(&str, &str)] = if next(2) == 0 { &[("C", "D")] } else { &[] };
+        let g = graph(&steps, apart, &actors);
         let (all, blocked) = (assignment_checks(&g).unwrap(), blocks(&g));
         for c in all {
             match c.verdict {
@@ -520,6 +564,9 @@ fn no_firm_answer_changes_when_the_unclear_is_filled_in() {
         let mut holes: Vec<usize> = (0..1 + next(3)).map(|_| next(words.len())).collect();
         holes.sort_unstable();
         holes.dedup();
+        // D does nothing and is only kept apart.
+        let apart: &[(&str, &str)] =
+            [&[("B", "C")][..], &[("B", "D")], &[("A", "D"), ("D", "C")]][next(3)];
         let answers = |w: &[&str]| {
             let steps: Vec<Row> = ["s0", "s1", "s2"]
                 .iter()
@@ -527,7 +574,7 @@ fn no_firm_answer_changes_when_the_unclear_is_filled_in() {
                 .map(|(i, id)| (*id, w[i * 3], w[i * 3 + 1], w[i * 3 + 2]))
                 .collect();
             let people: Vec<_> = w[9..].chunks(3).map(|a| (a[0], a[1], a[2])).collect();
-            assignment_checks(&graph(&steps, &[("B", "C")], &people)).unwrap()
+            assignment_checks(&graph(&steps, apart, &people)).unwrap()
         };
         let mut unclear = words.clone();
         for h in &holes {
@@ -548,6 +595,14 @@ fn no_firm_answer_changes_when_the_unclear_is_filled_in() {
             }
             if filled[2].contains("s0") {
                 continue; // A step cannot review itself.
+            }
+            // Somebody is named for a role that nobody was named for.
+            if let Some(role) = ["A", "B", "C", "D"]
+                .into_iter()
+                .filter(|r| !filled[9..].chunks(3).any(|a| a[0] == *r))
+                .nth(next(4))
+            {
+                filled.extend([role, WHO[next(3)], "person"]);
             }
             let then = answers(&filled);
             for c in firm.iter().filter(|c| c.verdict != Verdict::Open) {

@@ -395,6 +395,14 @@ pub(super) fn assess(graph: &Graph, steps: &[Step], blocked: &BTreeSet<&str>) ->
         }
     }
 
+    // One choice has to serve every case: a role has one holder in all of them, not one for each. So the edges of cases that exclude
+    // each other count together, and whoever is named later for any role in them can undo what fits now.
+    let nobody: BTreeSet<&str> = edges
+        .iter()
+        .flat_map(|(a, b)| [a.as_str(), b.as_str()])
+        .filter(|r| !holders.contains_key(*r))
+        .collect();
+
     // With nobody known for certain there is nobody to search among, and every role counts as not named.
     let groups = Search {
         holders,
@@ -449,10 +457,11 @@ pub(super) fn assess(graph: &Graph, steps: &[Step], blocked: &BTreeSet<&str>) ->
             .filter_map(|(w, _)| w.performed_by.as_deref())
             .chain(check.performed_by.as_deref())
             .collect();
-        let unnamed: Vec<&str> = around
+        let unnamed: BTreeSet<&str> = around
             .iter()
             .copied()
             .filter(|r| !holders.contains_key(*r))
+            .chain(nobody.iter().copied())
             .collect();
         let (verdict, because) = if !own.is_empty() {
             (
@@ -486,7 +495,10 @@ pub(super) fn assess(graph: &Graph, steps: &[Step], blocked: &BTreeSet<&str>) ->
         } else if !unnamed.is_empty() {
             (
                 Verdict::Open,
-                format!("nobody is named yet for {}", unnamed.join(", ")),
+                format!(
+                    "nobody is named yet for {}",
+                    unnamed.into_iter().collect::<Vec<_>>().join(", ")
+                ),
             )
         } else if !fits {
             (
