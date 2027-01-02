@@ -35,7 +35,8 @@ kept its own copy of the rule, and language models were asked to work out the re
 
 ## Tests
 
-`domainforge-core/tests/feasibility_tests.rs` compares 3 000 organizations and half-done cases with trying every way, and the
+`domainforge-core/tests/feasibility_tests.rs` compares 12 000 organizations and half-done cases, with conditions, unnamed roles and
+every kind of step, with trying every way, and the
 answer for a model with the answer for its projected document.
 
 ## Disconfirmation criterion

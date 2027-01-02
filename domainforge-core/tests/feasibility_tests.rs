@@ -68,127 +68,313 @@ fn one_each(a: &'static str, b: &'static str, c: &'static str) -> Value {
     ]))
 }
 
+/// What a case can be like, and how each step asks for it. Nothing else decides what happens.
+const RISKS: [&str; 3] = ["low", "mid", "high"];
+
 #[test]
 fn the_answer_for_a_case_is_the_same_as_trying_every_way() {
     let mut dice = Dice(7);
     let mut seen = BTreeMap::new();
-    for _ in 0..3_000 {
-        let count = 2 + dice.roll(4);
-        let mut steps: Vec<(String, &str, &str, Option<String>)> = Vec::new();
-        for n in 0..count {
-            let kind = ["work", "review", "settlement"][dice.roll(3)];
-            let reviews = (kind == "review" && n > 0).then(|| format!("s{}", dice.roll(n)));
+    for _ in 0..12_000 {
+        struct Step {
+            id: String,
+            role: usize,
+            kind: &'static str,
+            reviews: Option<usize>,
+            when: Option<&'static str>,
+            person: bool,
+        }
+        let mut steps: Vec<Step> = Vec::new();
+        for n in 0..1 + dice.roll(5) {
+            let kind = ["work", "review", "settlement", "work", "intake", "decision"][dice.roll(6)];
             let kind = if kind == "review" && n == 0 {
                 "work"
             } else {
                 kind
             };
-            steps.push((format!("s{n}"), ROLES[dice.roll(4)], kind, reviews));
+            steps.push(Step {
+                id: format!("s{n}"),
+                role: dice.roll(4),
+                kind,
+                reviews: (kind == "review").then(|| dice.roll(n.max(1))),
+                when: (dice.roll(3) == 0).then(|| RISKS[dice.roll(3)]),
+                person: dice.roll(6) == 0,
+            });
         }
         let mut apart = Vec::new();
-        if dice.roll(3) == 0 {
+        for _ in 0..dice.roll(3) {
             let a = dice.roll(4);
-            apart.push((ROLES[a], ROLES[(a + 1 + dice.roll(3)) % 4]));
+            apart.push((a, (a + 1 + dice.roll(3)) % 4));
         }
-        let holders: BTreeMap<&str, Vec<&str>> = ROLES
+        // Nobody may be named for a role, whether or not it has something to do.
+        let holders: Vec<BTreeMap<&str, &str>> = ROLES
             .iter()
-            .map(|r| {
-                let mut all: Vec<&str> = (0..1 + dice.roll(3))
-                    .map(|_| PEOPLE[dice.roll(4)])
-                    .collect();
-                all.sort_unstable();
-                all.dedup();
-                (*r, all)
+            .map(|_| {
+                let count = [0, 1, 1, 2, 2, 3, 3, 4][dice.roll(8)];
+                (0..count)
+                    .map(|_| {
+                        (
+                            PEOPLE[dice.roll(4)],
+                            ["person", "person", "expert"][dice.roll(3)],
+                        )
+                    })
+                    .collect()
             })
             .collect();
-        // Any step may be done already, by anybody: whoever held the role then may be somebody else now.
-        let done: BTreeMap<&str, &str> = steps
-            .iter()
-            .filter(|_| dice.roll(3) == 0)
-            .map(|(id, ..)| {
-                (
-                    id.as_str(),
-                    PEOPLE[(id.len() + id.as_bytes()[1] as usize * 7) % 4],
-                )
-            })
-            .collect();
+        let mut done: BTreeMap<usize, &str> = BTreeMap::new();
+        let mut skipped: BTreeSet<usize> = BTreeSet::new();
+        for n in 0..steps.len() {
+            match dice.roll(6) {
+                0 | 1 => drop(done.insert(n, PEOPLE[dice.roll(4)])),
+                2 => drop(skipped.insert(n)),
+                _ => {}
+            }
+        }
+        let asked = |case: bool| {
+            let mut all = json!({"holders": ROLES.iter().zip(&holders).map(|(r, h)| (r.to_string(), h.iter().map(|(p, s)|
+                json!({"participant": p, "substrate": s})).collect::<Vec<_>>())).collect::<BTreeMap<_, _>>()});
+            if case {
+                all["case"] = json!({
+                    "done": done.iter().map(|(n, w)| json!({"step": steps[*n].id, "participant": w})).collect::<Vec<_>>(),
+                    "skipped": skipped.iter().map(|n| &steps[*n].id).collect::<Vec<_>>(),
+                });
+            }
+            all
+        };
+        let model = json!({
+            "world_ref": "world:org@sha256:0",
+            "roles": ROLES.map(|r| json!({"name": r})),
+            "interactions": steps.iter().map(|s| json!({
+                "id": s.id, "performed_by": ROLES[s.role], "kind": s.kind, "reviews": s.reviews.map(|r| &steps[r].id),
+                "when": s.when.map(|w| format!("risk = {w}")), "requires_person": s.person,
+            })).collect::<Vec<_>>(),
+            "policies": apart.iter().map(|(a, b)| json!({"separates": [ROLES[*a], ROLES[*b]]})).collect::<Vec<_>>(),
+            "actors": [], "gaps": [],
+        });
 
-        // Every way to fill the roles, each step then done by whoever did it or holds its role.
-        let ways: Vec<Vec<&str>> = ROLES.iter().fold(vec![vec![]], |all, r| {
+        // What happens in a case of each kind: a step whose condition is met, whose work is checked only if it happened.
+        let happens = |n: usize, risk: &str| {
+            let mut at = n;
+            loop {
+                if steps[at].when.is_some_and(|w| w != risk) || skipped.contains(&at) {
+                    return false;
+                }
+                match steps[at].reviews {
+                    Some(r) => at = r,
+                    None => return true,
+                }
+            }
+        };
+        let can: Vec<&str> = RISKS
+            .into_iter()
+            .filter(|r| done.keys().all(|n| happens(*n, r)))
+            .collect();
+        let said = match answer(&model, &asked(true)) {
+            Err(why) => {
+                assert!(can.is_empty(), "{why}\n{model}\n{}", asked(true));
+                *seen.entry("refused").or_insert(0) += 1;
+                continue;
+            }
+            Ok(said) => said,
+        };
+        let show = || format!("{model}\n{}\n{said}", asked(true));
+        if can.is_empty() {
+            // Only a step whose own conditions exclude each other can be done and never happen.
+            panic!("{}", show());
+        }
+        // With nothing done every step of the model counts, also one that never happens.
+        let there: Vec<usize> = (0..steps.len())
+            .filter(|n| {
+                let gone = {
+                    let mut at = Some(*n);
+                    std::iter::from_fn(|| {
+                        let here = at?;
+                        at = steps[here].reviews;
+                        Some(here)
+                    })
+                    .any(|m| skipped.contains(&m))
+                };
+                !gone && (done.is_empty() || can.iter().any(|r| happens(*n, r)))
+            })
+            .collect();
+        let both = |a: usize, b: usize| can.iter().any(|r| happens(a, r) && happens(b, r));
+        // Steps that one doer may not do both of.
+        let mut kept: Vec<(usize, usize)> = Vec::new();
+        for c in &there {
+            for w in &there {
+                let (x, y) = (&steps[*c], &steps[*w]);
+                if c != w
+                    && (x.reviews == Some(*w) && (both(*c, *w) || x.role == y.role)
+                        || x.kind == "settlement" && y.kind == "work" && both(*c, *w))
+                {
+                    kept.push((*c, *w));
+                }
+            }
+        }
+        // One role that does and settles is a fault of the model, and no naming helps.
+        let own = kept.iter().any(|(c, w)| {
+            steps[*c].role == steps[*w].role && !done.contains_key(c) && !done.contains_key(w)
+        });
+        let needs_person = |r: usize| {
+            there
+                .iter()
+                .any(|n| steps[*n].role == r && steps[*n].person && !done.contains_key(n))
+        };
+        // Whoever is not named yet may be anybody, so it can be somebody new.
+        let choice: Vec<Vec<String>> = (0..4)
+            .map(|r| match holders[r].is_empty() {
+                true => vec![format!("new {r}")],
+                false => holders[r]
+                    .iter()
+                    .filter(|(_, s)| !needs_person(r) || **s == "person")
+                    .map(|(p, _)| p.to_string())
+                    .collect(),
+            })
+            .collect();
+        let ways: Vec<Vec<&str>> = choice.iter().fold(vec![vec![]], |all, c| {
             all.iter()
                 .flat_map(|w: &Vec<&str>| {
-                    holders[r]
-                        .iter()
-                        .map(move |p| [w.clone(), vec![*p]].concat())
+                    c.iter()
+                        .map(move |p| [w.clone(), vec![p.as_str()]].concat())
                 })
                 .collect()
         });
-        let role = |r: &str| ROLES.iter().position(|x| *x == r).unwrap();
-        // The model itself is at fault where one role does and settles; there no naming helps.
-        let own = steps.iter().any(|(c, r, kind, reviews)| {
-            steps.iter().any(|(w, q, k, _)| {
-                c != w
-                    && r == q
-                    && !done.contains_key(c.as_str())
-                    && !done.contains_key(w.as_str())
-                    && (reviews.as_ref() == Some(w) || (*kind == "settlement" && *k == "work"))
-            })
-        });
+        // For a role that is kept apart, everybody who did something for it stands for it as well as whoever holds it.
+        let stand = |r: usize, way: &[&str]| -> Vec<String> {
+            let did = there
+                .iter()
+                .filter(|n| steps[**n].role == r)
+                .filter_map(|n| done.get(n));
+            did.map(|w| w.to_string())
+                .chain([way[r].to_string()])
+                .collect()
+        };
+        let by = |n: usize, way: &[&str]| {
+            done.get(&n)
+                .copied()
+                .unwrap_or(way[steps[n].role])
+                .to_string()
+        };
         let good: Vec<&Vec<&str>> = ways
             .iter()
-            .filter(|way| {
-                let by = |id: &str, r: &str| done.get(id).copied().unwrap_or(way[role(r)]);
-                !own && steps.iter().all(|(c, r, kind, reviews)| {
-                    steps.iter().all(|(w, q, k, _)| {
-                        let kept = reviews.as_ref() == Some(w)
-                            || (*kind == "settlement" && *k == "work" && c != w);
-                        let ruled = apart
-                            .iter()
-                            .any(|(a, b)| (a == r && b == q) || (a == q && b == r));
-                        !(kept || ruled) || by(c, r) != by(w, q)
+            .filter(|w| {
+                !own && kept.iter().all(|(a, b)| by(*a, w) != by(*b, w))
+                    && apart.iter().all(|(a, b)| {
+                        let other = stand(*b, w);
+                        stand(*a, w).iter().all(|x| !other.contains(x))
                     })
-                })
             })
             .collect();
-
-        let done_list: Vec<Value> = done
-            .iter()
-            .map(|(s, w)| json!({"step": s, "participant": w}))
-            .collect();
-        let asked = json!({"holders": held(&holders), "case": {"done": done_list}});
-        let model = institution(&steps, &apart);
-        let said = answer(&model, &asked).unwrap();
-        // A rule about roles that have no step here binds nobody in this case.
-        let expected = if good.is_empty() { "broken" } else { "holds" };
-        assert_eq!(said["verdict"], expected, "{model}\n{asked}\n{said}");
+        let unnamed = (0..4).any(|r| {
+            holders[r].is_empty()
+                && (there
+                    .iter()
+                    .any(|n| steps[*n].role == r && !done.contains_key(n))
+                    || apart.iter().any(|(a, b)| *a == r || *b == r))
+        });
+        // A person is missing for a role also where all the others could be filled.
+        let expected = match (good.is_empty(), unnamed) {
+            (true, _) => "broken",
+            (_, true) => "open",
+            _ => "holds",
+        };
+        assert_eq!(said["verdict"], expected, "{}", show());
         *seen.entry(expected).or_insert(0) += 1;
-        if good.is_empty() {
+        if done.is_empty() && skipped.is_empty() {
+            assert_eq!(
+                said,
+                answer(&model, &asked(false)).unwrap(),
+                "An empty case says nothing"
+            );
+        }
+        // Only what reviews or settles is a check.
+        let checks: BTreeSet<&str> = said["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["step"].as_str().unwrap())
+            .collect();
+        let should: BTreeSet<&str> = there
+            .iter()
+            .filter(|n| steps[**n].kind == "settlement" || steps[**n].reviews.is_some())
+            .map(|n| steps[*n].id.as_str())
+            .collect();
+        assert_eq!(checks, should, "{}", show());
+        if expected != "holds" {
+            assert_eq!(said["staffing"], Value::Null);
             continue;
         }
         for c in said["checks"].as_array().unwrap() {
-            let id = c["step"].as_str().unwrap();
-            let r = steps.iter().find(|s| s.0 == id).unwrap().1;
-            let may: BTreeSet<&str> = good
-                .iter()
-                .map(|w| done.get(id).copied().unwrap_or(w[role(r)]))
-                .collect();
-            let told: BTreeSet<&str> = c["may"]
+            let n = steps.iter().position(|s| c["step"] == *s.id).unwrap();
+            let may: BTreeSet<String> = good.iter().map(|w| by(n, w)).collect();
+            let told: BTreeSet<String> = c["may"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .map(|w| w.as_str().unwrap())
+                .map(|w| w.as_str().unwrap().into())
                 .collect();
-            assert_eq!(told, may, "{id}\n{model}\n{asked}\n{said}");
+            assert_eq!(told, may, "{} {}", steps[n].id, show());
         }
         // The staffing it gives is one of those that work.
-        let staffing = &said["staffing"];
-        assert!(
-            good.iter()
-                .any(|w| ROLES.iter().zip(w.iter()).all(|(r, p)| staffing[*r] == *p)),
-            "{model}\n{asked}\n{said}"
-        );
+        let given = &said["staffing"];
+        let fits =
+            |w: &Vec<&str>| (0..4).all(|r| holders[r].is_empty() || given[ROLES[r]] == *w[r]);
+        assert!(good.iter().any(|w| fits(w)), "{}", show());
     }
-    assert!(seen["broken"] > 300 && seen["holds"] > 300, "{seen:?}");
+    for what in ["broken", "open", "holds", "refused"] {
+        assert!(seen[what] > 500, "{seen:?}");
+    }
+}
+
+/// However large the question, it is answered or left open soon.
+#[test]
+fn a_large_question_takes_no_long_time() {
+    let start = std::time::Instant::now();
+    let steps: Vec<_> = (0..500)
+        .map(|n| match n % 2 {
+            0 => (format!("s{n}"), "A", "work", None),
+            _ => (format!("s{n}"), "B", "settlement", None),
+        })
+        .collect();
+    let many = |from: usize| -> Vec<Value> {
+        (from..from + 2_000)
+            .map(|n| json!({"participant": format!("p{n}"), "substrate": "person"}))
+            .collect()
+    };
+    // Many holders, of whom some hold both roles.
+    let wide = json!({"holders": {"A": many(0), "B": many(1_000)}});
+    assert_eq!(
+        answer(&institution(&steps, &[]), &wide).unwrap()["verdict"],
+        "holds"
+    );
+    // Everything is done, and one rule is there many times.
+    let done: Vec<Value> = steps
+        .iter()
+        .map(|(id, r, ..)| json!({"step": id, "participant": format!("by {r}")}))
+        .collect();
+    let rules = vec![("A", "B"); 5_000];
+    let said = answer(
+        &institution(&steps, &rules),
+        &json!({"holders": wide["holders"], "case": {"done": done}}),
+    );
+    assert_eq!(said.unwrap()["verdict"], "holds");
+    // More steps than are looked at, each checking the one before, and the first one skipped.
+    let chain: Vec<_> = (0..20_000)
+        .map(|n: usize| {
+            (
+                format!("s{n}"),
+                ROLES[n % 2],
+                if n == 0 { "work" } else { "review" },
+                n.checked_sub(1).map(|m| format!("s{m}")),
+            )
+        })
+        .collect();
+    let said = answer(
+        &institution(&chain, &[]),
+        &json!({"holders": wide["holders"], "case": {"skipped": ["s0"]}}),
+    );
+    assert_eq!(said.unwrap()["verdict"], "open");
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
 }
 
 #[test]
@@ -201,7 +387,7 @@ fn a_model_and_its_projected_document_get_the_same_answer() {
             s += &format!("role \"{r}\"\nrole_binding \"{r}\" for \"Unit\"\n");
         }
         for n in 0..2 + dice.roll(3) {
-            let kind = ["work", "review", "settlement"][dice.roll(3)];
+            let kind = ["work", "review", "settlement", "intake", "decision"][dice.roll(5)];
             let mut more = match dice.roll(6) {
                 0 => "@when \"risk = high\"\n",
                 1 => "@when \"risk = low\"\n",
@@ -229,7 +415,11 @@ fn a_model_and_its_projected_document_get_the_same_answer() {
         let file =
             &project_institution_in_memory(&graph, "world:org@sha256:0").unwrap()[INSTITUTION_FILE];
         let said = answer(&serde_json::from_str(file).unwrap(), &json!({})).unwrap();
-        for c in assignment_checks(&graph).unwrap() {
+        let listed = assignment_checks(&graph).unwrap();
+        for c in said["checks"].as_array().unwrap() {
+            assert!(listed.iter().any(|x| c["step"] == *x.step), "{s}\n{said}");
+        }
+        for c in listed {
             let Some(told) = said["checks"]
                 .as_array()
                 .unwrap()

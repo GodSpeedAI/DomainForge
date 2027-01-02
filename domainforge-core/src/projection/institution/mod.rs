@@ -29,7 +29,7 @@ pub const EVENT_MAP_FILE: &str = "event-map.json";
 pub const INSTITUTION_SCHEMA: &str = "domainforge-institution/v1";
 pub const EVENT_MAP_SCHEMA: &str = "domainforge-event-map/v1";
 
-const KINDS: [&str; 5] = ["intake", "work", "review", "decision", "settlement"];
+use crate::feasibility::KINDS;
 const BASES: [&str; 3] = ["declared", "inferred", "unknown"];
 
 pub fn emit(

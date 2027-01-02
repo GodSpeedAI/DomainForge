@@ -1,11 +1,16 @@
 //! The question as a runtime asks it: an `institution.json`, who holds which role now, and what has happened in a case already.
 //! JSON in, JSON out, and the same rule as for a model. `docs/reference/feasibility.md` describes both documents.
 
-use super::{assess, one_name, Answer, Doers, Question, Verdict, Work, DECIDED_HERE};
+use super::{
+    assess, conditions, one_name, together, Answer, Doers, Question, Together, Verdict, Work,
+    DECIDED_HERE, KINDS, MOST_STEPS,
+};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const ANSWER_SCHEMA: &str = "domainforge-feasibility/v1";
+/// More pairs kept apart than this are not looked at.
+const MOST_PAIRS: usize = 300_000;
 
 /// What an entry says in one field. Only `Said` is ground for an answer; blank is as unclear as what is no text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,6 +106,17 @@ impl People {
         }
         n
     }
+    /// The same, and the next one who asks is there sooner.
+    fn settle(&mut self, n: usize) -> usize {
+        let (root, mut at) = (self.root(n), n);
+        while let Err(other) = self.written[at] {
+            if other != root {
+                self.written[at] = Err(root);
+            }
+            at = other;
+        }
+        root
+    }
     fn meet(&mut self, name: &str, account: Option<&str>) {
         // An account is taken as it is written: two that differ in their case are two.
         let keys = [
@@ -109,7 +125,7 @@ impl People {
         ];
         let mut is = None;
         for key in keys.into_iter().flatten() {
-            let found = self.known.get(&key).map(|n| self.root(*n));
+            let found = self.known.get(&key).copied().map(|n| self.settle(n));
             let here = match (is, found) {
                 (None, Some(n)) => n,
                 (None, None) => {
@@ -189,7 +205,7 @@ fn read_work(institution: &Value) -> Result<Vec<Work>, String> {
                     Value::Bool(b) => *b,
                     _ => return Err(format!("`requires_person` of {id} has to be true or false")),
                 },
-                unclear: !["work", "review", "settlement"].contains(&kind),
+                unclear: !KINDS.contains(&kind),
             })
         })
         .collect()
@@ -234,14 +250,16 @@ fn read_holders(
 }
 
 /// What has happened in a case. A step that was done has its doer for good: it gets a role of its own that only this one can hold,
-/// so the rule needs to know nothing about cases. Steps that will not happen are left out, with every check of them.
+/// so the rule needs to know nothing about cases. Steps that will not happen are left out, with every check of them: those that were
+/// skipped, and those whose condition a step that was done rules out.
 fn in_case(
     case: &Value,
     work: &mut Vec<Work>,
-    apart: &mut Vec<(String, String)>,
+    apart: &mut BTreeSet<(String, String)>,
     people: &mut People,
 ) -> Result<Vec<(String, String)>, String> {
     only(case, &["done", "skipped"], "`case`")?;
+    let ids: BTreeSet<String> = work.iter().map(|w| w.id.clone()).collect();
     let mut done: BTreeMap<String, String> = BTreeMap::new();
     for one in list(case, "done")? {
         only(
@@ -251,7 +269,7 @@ fn in_case(
         )?;
         let step = text(one, "step", "A step that was done")?;
         let who = text(one, "participant", step)?;
-        if !work.iter().any(|w| w.id == step) {
+        if !ids.contains(step) {
             return Err(format!("There is no step {step}"));
         }
         people.meet(who, optional(one, "account", step)?);
@@ -259,57 +277,81 @@ fn in_case(
             return Err(format!("{step} is listed as done twice"));
         }
     }
-    let mut skipped = BTreeSet::new();
+    let mut next = Vec::new();
     for one in list(case, "skipped")? {
         let step = one.as_str().ok_or("`skipped` has to name steps")?;
-        if !work.iter().any(|w| w.id == step) {
+        if !ids.contains(step) {
             return Err(format!("There is no step {step}"));
         }
         if done.contains_key(step) {
             return Err(format!("{step} is listed as done and as skipped"));
         }
-        skipped.insert(step.to_string());
+        next.push(step.to_string());
+    }
+    if work.len() > MOST_STEPS {
+        return Ok(Vec::new()); // Too many to answer for, and nothing will be.
     }
     // What checks a step that does not happen does not happen either.
-    while let Some(w) = work.iter().find(|w| {
-        !skipped.contains(&w.id) && w.reviews.as_ref().is_some_and(|r| skipped.contains(r))
-    }) {
-        if done.contains_key(&w.id) {
-            return Err(format!("{} is done, and what it checks was skipped", w.id));
+    let mut skipped = BTreeSet::new();
+    while let Some(step) = next.pop() {
+        for w in work.iter().filter(|w| w.reviews.as_ref() == Some(&step)) {
+            if done.contains_key(&w.id) {
+                return Err(format!("{} is done, and what it checks was skipped", w.id));
+            }
+            if !skipped.contains(&w.id) {
+                next.push(w.id.clone());
+            }
         }
-        skipped.insert(w.id.clone());
+        skipped.insert(step);
+    }
+    // The facts of a case stay as they are, so what was done tells what they are.
+    {
+        let by_id = work.iter().map(|w| (w.id.as_str(), w)).collect();
+        let when: Vec<_> = work.iter().map(|w| (w, conditions(w, &by_id))).collect();
+        for (d, of_done) in when.iter().filter(|(d, _)| done.contains_key(&d.id)) {
+            for (w, of_step) in &when {
+                if together(of_done, of_step) != Together::Never {
+                    continue;
+                }
+                if done.contains_key(&w.id) {
+                    return Err(format!(
+                        "{} and {} are both done, and their conditions rule each other out",
+                        d.id, w.id
+                    ));
+                }
+                skipped.insert(w.id.clone());
+            }
+        }
     }
     work.retain(|w| !skipped.contains(&w.id));
 
     let mut held = Vec::new();
-    // For each role, those that stand for it now: itself while it has something left to do, and every step done for it.
+    // For each role, who stands for it besides whoever holds it now: everybody who did a step for it.
     let mut stands: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for w in work.iter_mut() {
-        let role = w.performed_by.clone().unwrap_or_default();
-        let now = match done.get(&w.id) {
-            None => role.clone(),
-            Some(who) => {
-                let own = format!("whoever did {}", w.id);
-                held.push((own.clone(), who.clone()));
-                w.performed_by = Some(own.clone());
-                w.when = None; // It happened.
-                w.requires_person = false; // Whether it was one was settled then.
-                own
+        if let Some(who) = done.get(&w.id) {
+            let own = format!("whoever did {}", w.id);
+            held.push((own.clone(), who.clone()));
+            w.requires_person = false; // Whether it was one was settled then.
+            if let Some(role) = w.performed_by.replace(own.clone()) {
+                stands.entry(role).or_default().push(own);
             }
-        };
-        let all = stands.entry(role).or_default();
-        if !all.contains(&now) {
-            all.push(now);
         }
     }
-    *apart = apart
+    let nobody = Vec::new();
+    let more: Vec<(String, String)> = apart
         .iter()
         .flat_map(|(a, b)| {
-            let (a, b) = (stands.get(a), stands.get(b));
-            let (a, b) = (a.into_iter().flatten(), b.into_iter().flatten());
-            a.flat_map(move |a| b.clone().map(move |b| (a.clone(), b.clone())))
+            let did_a = stands.get(a).unwrap_or(&nobody).iter().chain([a]);
+            let did_b = stands.get(b).unwrap_or(&nobody).iter().chain([b]);
+            did_a.flat_map(move |x| {
+                let did_b = did_b.clone();
+                did_b.map(move |y| (x.clone(), y.clone()))
+            })
         })
+        .take(MOST_PAIRS + 1)
         .collect();
+    apart.extend(more);
     Ok(held)
 }
 
@@ -325,12 +367,14 @@ pub fn answer(institution: &Value, asked: &Value) -> Result<Value, String> {
         .map(|r| text(r, "name", "A role"))
         .collect::<Result<_, _>>()?;
     let roles: BTreeSet<&str> = names.into_iter().collect();
-    let mut apart = Vec::new();
+    let mut apart = BTreeSet::new();
     for policy in list(institution, "policies")? {
         match &policy["separates"] {
             Value::Null => {}
             Value::Array(pair) => match &pair[..] {
-                [Value::String(a), Value::String(b)] => apart.push((a.clone(), b.clone())),
+                [Value::String(a), Value::String(b)] => {
+                    apart.insert((a.min(b).clone(), a.max(b).clone()));
+                }
                 _ => return Err("`separates` has to name two roles".into()),
             },
             _ => return Err("`separates` has to name two roles".into()),
@@ -354,6 +398,7 @@ pub fn answer(institution: &Value, asked: &Value) -> Result<Value, String> {
         Value::Null => Vec::new(),
         case => in_case(case, &mut work, &mut apart, &mut people)?,
     };
+    let too_many = (apart.len() > MOST_PAIRS).then(|| "too many pairs kept apart".to_string());
     if let Some((own, _)) = held.iter().find(|(own, _)| roles.contains(own.as_str())) {
         return Err(format!("No role may be called {own}"));
     }
@@ -374,7 +419,9 @@ pub fn answer(institution: &Value, asked: &Value) -> Result<Value, String> {
         .filter(|g| g["blocks"] == true)
         .map(|g| g["code"].as_str().unwrap_or("an unnamed gap").to_string())
         .filter(|code| !DECIDED_HERE.contains(&code.as_str()))
+        .chain(too_many)
         .collect();
+    let apart = apart.into_iter().collect();
     let question = Question {
         work,
         apart,

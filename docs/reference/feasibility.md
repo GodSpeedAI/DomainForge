@@ -39,7 +39,11 @@ Each role is held by one doer for a whole case, so the answer is for one choice 
 - Two entries that share a name or an `account` are one doer. Names are compared without regard to capitals and outer spaces,
   accounts exactly.
 - `done` names who did a step. That stays so, whoever holds the role now.
-- `skipped` names steps that will not happen. What only reviews such a step is left out as well.
+- `skipped` names steps that will not happen. What reviews such a step is left out as well.
+- The facts of a case stay as they are. So a step that was done also rules out every step whose condition contradicts its own, and
+  two steps that were done and contradict each other are an error.
+- For a `separates:A|B` policy everybody who did a step for a role counts besides whoever holds it now.
+- More than 500 steps or 300 000 pairs kept apart are left `open`.
 - A field or a name that is not known is an error, never an answer.
 
 ## What is answered
@@ -56,7 +60,7 @@ Each role is held by one doer for a whole case, so the answer is for one choice 
 
 - `broken` is certain: with those named there is no way.
 - `holds` is certain: `staffing` is a way.
-- `open` is everything else, for example when nobody is named for a role or when the model has another blocking gap. Treat it as
+- `open` is everything else, for example when nobody is named for a role that has something to do or when the model has another blocking gap. Treat it as
   "a person decides", never as "yes".
 
 ## Exit status

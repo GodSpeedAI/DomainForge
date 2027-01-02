@@ -26,6 +26,9 @@ const MOST_STEPS: usize = 500;
 /// More conditions than this on one step are not compared.
 const MOST_CONDITIONS: usize = 8;
 
+/// What a step can be.
+pub const KINDS: [&str; 5] = ["intake", "work", "review", "decision", "settlement"];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
     Holds,
@@ -263,6 +266,9 @@ impl Search<'_> {
     fn core(&mut self, group: &BTreeSet<String>, edges: &BTreeSet<Edge>) -> BTreeSet<String> {
         let mut core = group.clone();
         for role in group {
+            if self.spend(edges.len()).is_none() {
+                return core;
+            }
             let mut fewer = core.clone();
             fewer.remove(role);
             let among: BTreeSet<Edge> = edges
@@ -414,6 +420,58 @@ fn staffing(
     )
 }
 
+/// The first few of them, so that what is said about each check stays short however many there are.
+fn listed(all: &BTreeSet<&str>) -> String {
+    const FEW: usize = 20;
+    let few: Vec<&str> = all.iter().take(FEW).copied().collect();
+    match all.len().checked_sub(FEW) {
+        None | Some(0) => few.join(", "),
+        Some(more) => format!("{} and {more} more", few.join(", ")),
+    }
+}
+
+/// Who can have `role` while every other role can still be filled. `staffing` is one way that works, so most answers need no search:
+/// whoever none of its neighbours has there can simply take it.
+fn may_have(
+    role: &str,
+    holders: &Doers,
+    edges: &BTreeSet<Edge>,
+    staffing: &BTreeMap<String, String>,
+    left: &mut usize,
+) -> Option<BTreeSet<String>> {
+    *left = left.checked_sub(edges.len())?;
+    let near: BTreeSet<&str> = edges
+        .iter()
+        .filter_map(|(a, b)| match (a == role, b == role) {
+            (true, _) => Some(staffing.get(b)?.as_str()),
+            (_, true) => Some(staffing.get(a)?.as_str()),
+            _ => None,
+        })
+        .collect();
+    let size: usize = holders.values().map(|h| 1 + h.len()).sum();
+    let mut may = BTreeSet::new();
+    for who in &holders[role] {
+        *left = left.checked_sub(1)?;
+        if near.contains(who.as_str()) {
+            *left = left.checked_sub(size)?;
+            let mut one = holders.clone();
+            one.insert(role.to_string(), BTreeSet::from([who.clone()]));
+            let mut search = Search {
+                holders: &one,
+                left: *left,
+            };
+            let groups = search.groups(edges);
+            *left = search.left;
+            let fits: Vec<bool> = groups?.into_iter().map(|(_, f)| f).collect::<Option<_>>()?;
+            if fits.contains(&false) {
+                continue;
+            }
+        }
+        may.insert(who.clone());
+    }
+    Some(may)
+}
+
 pub fn assess(question: &Question) -> Answer {
     let steps = &question.work;
     let mut out = Answer::default();
@@ -476,7 +534,22 @@ pub fn assess(question: &Question) -> Answer {
             .filter(|w| w.id != check.id)
             .filter_map(|w| {
                 if check.reviews.as_ref() == Some(&w.id) {
-                    Some((w, Together::Yes))
+                    // Wherever the check happens, the work did. Its conditions may rule each other out, and then it never does.
+                    let own = &when[check.id.as_str()];
+                    Some((w, together(own, own)))
+                        .filter(|(_, t)| {
+                            *t != Together::Never || check.performed_by == w.performed_by
+                        })
+                        .map(|(w, t)| {
+                            (
+                                w,
+                                if t == Together::Never {
+                                    Together::Yes
+                                } else {
+                                    t
+                                },
+                            )
+                        })
                 } else if check.kind == "settlement" && w.kind == "work" {
                     Some((w, together(&when[check.id.as_str()], &when[w.id.as_str()])))
                         .filter(|(_, t)| *t != Together::Never)
@@ -521,12 +594,12 @@ pub fn assess(question: &Question) -> Answer {
         && search(&edges.union(&maybe).cloned().collect())
             .is_some_and(|all| all.iter().all(|(_, fits)| *fits == Some(true)));
     let mut impossible: BTreeSet<String> = BTreeSet::new();
+    let mut narrow = Search {
+        holders,
+        left: BUDGET,
+    };
     for (group, fits) in groups.into_iter().flatten() {
         if fits == Some(false) {
-            let mut narrow = Search {
-                holders,
-                left: BUDGET,
-            };
             let core = narrow.core(&group, &edges);
             let roles = core.into_iter().collect::<Vec<_>>().join(", ");
             impossible.extend(group.iter().cloned());
@@ -608,10 +681,7 @@ pub fn assess(question: &Question) -> Answer {
         } else if !unnamed.is_empty() {
             (
                 Verdict::Open,
-                format!(
-                    "nobody is named yet for {}",
-                    unnamed.into_iter().collect::<Vec<_>>().join(", ")
-                ),
+                format!("nobody is named yet for {}", listed(&unnamed)),
             )
         } else if !fits {
             (
@@ -639,39 +709,29 @@ pub fn assess(question: &Question) -> Answer {
         && known
         && nobody.is_empty()
         && fits
+        // Also where nothing has to be kept apart, somebody has to do it.
+        && steps.iter().all(|s| {
+            s.performed_by
+                .as_ref()
+                .is_some_and(|r| holders.get(r).is_some_and(|h| !h.is_empty()))
+        })
     {
         out.verdict = Verdict::Holds;
         let all: BTreeSet<Edge> = edges.union(&maybe).cloned().collect();
         let mut left = BUDGET;
         out.staffing = staffing(holders, &all, &mut left);
-        for check in &mut out.checks {
-            let Some(role) = by_id[check.step.as_str()].performed_by.as_deref() else {
-                continue;
-            };
-            let mut may = BTreeSet::new();
-            for who in &holders[role] {
-                let mut one = holders.clone();
-                one.insert(role.to_string(), BTreeSet::from([who.clone()]));
-                let found = Search {
-                    holders: &one,
-                    left: std::mem::take(&mut left),
+        if let Some(staffing) = &out.staffing {
+            let mut found: BTreeMap<&str, Option<BTreeSet<String>>> = BTreeMap::new();
+            for check in &mut out.checks {
+                let Some(role) = by_id[check.step.as_str()].performed_by.as_deref() else {
+                    continue;
                 };
-                let mut found = found;
-                let fits = found.groups(&all).and_then(|g| {
-                    g.into_iter()
-                        .map(|(_, fits)| fits)
-                        .collect::<Option<Vec<bool>>>()
-                });
-                left = found.left;
-                match fits {
-                    Some(fits) if fits.iter().all(|f| *f) => {
-                        may.insert(who.clone());
-                    }
-                    Some(_) => {}
-                    None => return out, // Too much to say who. That it holds stands all the same.
-                }
+                // `None`: too much to say who. That it holds stands all the same.
+                check.may = found
+                    .entry(role)
+                    .or_insert_with(|| may_have(role, holders, &all, staffing, &mut left))
+                    .clone();
             }
-            check.may = Some(may);
         }
     }
     out
