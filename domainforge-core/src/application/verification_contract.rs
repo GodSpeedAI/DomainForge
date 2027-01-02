@@ -37,6 +37,8 @@ pub enum ObligationKind {
     PolicyProof,
     /// A declared Entity availability obligation.
     Availability,
+    /// A step that checks or settles: somebody without a hand in that work can do it.
+    AssignmentFeasible,
 }
 
 impl ObligationKind {
@@ -45,6 +47,7 @@ impl ObligationKind {
             ObligationKind::FlowBehavior => "flow_behavior",
             ObligationKind::PolicyProof => "policy_proof",
             ObligationKind::Availability => "availability",
+            ObligationKind::AssignmentFeasible => "assignment_feasible",
         }
     }
 
@@ -54,6 +57,7 @@ impl ObligationKind {
             ObligationKind::FlowBehavior => "test_result",
             ObligationKind::PolicyProof => "conformance_result",
             ObligationKind::Availability => "configuration_snapshot",
+            ObligationKind::AssignmentFeasible => "conformance_result",
         }
     }
 
@@ -63,6 +67,7 @@ impl ObligationKind {
             ObligationKind::FlowBehavior => "gauge",
             ObligationKind::PolicyProof => "lean",
             ObligationKind::Availability => "gauge",
+            ObligationKind::AssignmentFeasible => "institution",
         }
     }
 
@@ -76,6 +81,9 @@ impl ObligationKind {
             }
             ObligationKind::Availability => {
                 "availability obligations are declared-state only; no runtime observation"
+            }
+            ObligationKind::AssignmentFeasible => {
+                "decided from the roles and holders the model names; who really did a step is judged at runtime"
             }
         }
     }
@@ -93,6 +101,9 @@ pub struct VerificationObligation {
     pub evidence_types: Vec<String>,
     pub projection_artifact_refs: Vec<String>,
     pub limitations: Vec<String>,
+    /// What the model alone already decides about it. Absent: nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub determination: Option<Value>,
 }
 
 /// Content-derived id: `sha256(canonical_json({profile, semantic_hash,
@@ -124,7 +135,7 @@ pub fn build_verification_contract(
             .join("; ")
     })?;
 
-    let obligations = project_obligations(doc, &graph, &semantic_hash);
+    let obligations = project_obligations(doc, &graph, &semantic_hash)?;
 
     // CEP work_request envelope (validated by Gate 0A in the proof).
     let created_by = format!("domainforge {}", env!("CARGO_PKG_VERSION"));
@@ -262,7 +273,7 @@ fn project_obligations(
     doc: &CanonicalSemanticEnvelopeDocument,
     graph: &Graph,
     semantic_hash: &str,
-) -> Vec<VerificationObligation> {
+) -> Result<Vec<VerificationObligation>, String> {
     let mut obligations: Vec<VerificationObligation> = Vec::new();
 
     for decl in &doc.envelope.semantic_declarations {
@@ -323,8 +334,27 @@ fn project_obligations(
         );
     }
 
+    for check in crate::projection::institution::assignment_checks(graph)? {
+        let question_content = json!({
+            "q": format!("can somebody who did none of [{}] do step {}?", check.apart_from.join(", "), check.step),
+        });
+        push_obligation(
+            &mut obligations,
+            semantic_hash,
+            &format!("interaction:{}:{}", check.namespace, check.step),
+            ObligationKind::AssignmentFeasible,
+            &question_content,
+        );
+        if let Some(last) = obligations.last_mut() {
+            last.determination = Some(json!({
+                "verdict": check.verdict.key(), "because": check.because,
+                "step": check.step, "apart_from": check.apart_from,
+            }));
+        }
+    }
+
     obligations.sort_by(|a, b| a.decl_key.cmp(&b.decl_key));
-    obligations
+    Ok(obligations)
 }
 
 /// Build + push one obligation (content-derived stable ids).
@@ -366,6 +396,7 @@ fn push_obligation(
         ObligationKind::FlowBehavior => "does_hold",
         ObligationKind::PolicyProof => "does_hold",
         ObligationKind::Availability => "is_available",
+        ObligationKind::AssignmentFeasible => "does_hold",
     };
 
     obligations.push(VerificationObligation {
@@ -378,5 +409,6 @@ fn push_obligation(
         evidence_types: vec![kind.evidence_type().to_string()],
         projection_artifact_refs: vec![format!("projection:{}", kind.projection_artifact())],
         limitations: vec![kind.limitation().to_string()],
+        determination: None,
     });
 }

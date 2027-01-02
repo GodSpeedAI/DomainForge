@@ -8,7 +8,9 @@ Projects a SEA `Graph` into what is needed to realize and observe an organizatio
 - `[mod.rs:project_institution_in_memory]` — graph in, `BTreeMap<path, content>` out, no filesystem.
 
 ## Invariants
-- `[mod.rs]` — nobody is bound to a role here. Who holds a role is decided where the organization is realized.
+
+- `[assignment.rs:assess]` decides from the model alone whether work can be given out: a settlement is kept apart from every `work` step, a review from what it reviews, a `separates:A|B` pair from each other. This is the rule Workbench judges a finished case by; change both or neither. The answer is `holds`, `broken` or `open`, and what cannot be decided is always `open`. `broken` says that the people named cannot fill this role and those it is tied to. Both firm answers need clear entries: while anything else blocks the model, every answer is `open`, so no list of gaps that matter here has to be kept. `broken` rests only on separations that are certain; `holds` also has to survive those that may apply (`maybe`). One actor that cannot be read for certain leaves everything that depends on people `open`: never pass such an entry over. `no_firm_answer_changes_when_the_unclear_is_filled_in` fills in every unclear spot in every way, also a role that nobody is named for; add to it every new field that is read. `broken` is also a blocking gap: `SETTLES_OWN_WORK`, `NOT_ENOUGH_DIFFERENT_PEOPLE`, `NO_PERSON_FOR_ROLE`. `tests/institution_assignment_tests.rs` compares it with trying every way.
+- `[mod.rs]` — nobody is bound to a role here. Who holds a role is decided where the organization is realized. Workbench binds one holder to each role for every case of a revision, not one for each case, so `[assignment.rs:assess]` asks for one choice that serves all cases, also those that exclude each other.
 - `[mod.rs]` — what the model does not say becomes a `gap` with `blocks`. It is never filled in.
 - `[mod.rs]` — both files carry the same `world_ref`, so a receiver can refuse a map made for another version.
 - `[mod.rs]` — every `semantic_ref` can be recomputed from the namespace and the name.
